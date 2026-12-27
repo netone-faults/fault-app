@@ -1,7 +1,25 @@
 # النشر على استضافة مجانية من غير كارت
 
-المسار: **Neon** (قاعدة بيانات مجانية) + **Render** (سيرفر مجاني) + **UptimeRobot** (تنبيه/إبقاء السيرفر صاحي).
-كلهم مجانيين، ومحدش فيهم بيطلب كارت.
+المسار الفعلي: **Neon** (قاعدة بيانات) + **Netlify** (استضافة). الاتنين مجانيين ومن غير كارت.
+مسار Render موجود تحت كمرجع، بس متوقف عمليًا: Render بقت بتطلب كارت (+ تفويض دولار) لإنشاء خدمة مجانية
+على الحسابات الجديدة.
+
+## المسار الفعلي: Netlify + Neon
+
+الريبو فيه `netlify.toml` و`netlify/functions/api.js` جاهزين: نفس تطبيق Express بيلفّه `serverless-http`،
+والملفات الثابتة (`public/`) بتتقدم من الـ CDN، و`/api/*` و`/webhook/*` بيروحوا للـ function.
+
+الخطوات: Netlify ← Add new site ← Import an existing project ← GitHub ← اختار `netone-faults/fault-app`
+← Build command `npm ci` ← Publish directory `public` ← Deploy. وبعدها Site configuration ←
+Environment variables: نفس المتغيرات الستة تحت.
+
+الفرق عن سيرفر عادي:
+- الترحيلات وحساب الإدارة بيتعملوا مرة واحدة في أول طلب لكل نسخة (`ensureReady` في `src/server.js`).
+- مفيش keep-warm ولا سكون ١٥ دقيقة؛ كل طلب بيصحّي الدالة (١–٣ ثواني في أسوأ حالة).
+- `/healthz` مش بيلمس قاعدة البيانات، فـ Neon بيفضل نايم وهي مش مستخدمة.
+- `serverless-http` بيوصل الـ body الخام زي ما هو، فالتوقيع بتاع واتساب بيتحقق عادي (متجرّب).
+
+## مسار Render (متوقف: بيطلب كارت)
 
 ## ليه Render وNeon تحديدًا
 

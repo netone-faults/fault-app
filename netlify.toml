@@ -1,0 +1,47 @@
+# إعداد Netlify: الملفات الثابتة من public/، وكل حاجة تانية بتروح للـ function.
+[build]
+  publish = "public"
+  functions = "netlify/functions"
+  command = "npm ci"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# ملفات الترحيلات SQL بتتقرا من الديسك وقت التشغيل، فلازم تتضمن في حزمة الـ function.
+[functions]
+  included_files = ["src/migrations/**"]
+
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+
+[[redirects]]
+  from = "/webhook/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+
+[[redirects]]
+  from = "/admin"
+  to = "/admin.html"
+  status = 200
+
+[[redirects]]
+  from = "/tech"
+  to = "/tech.html"
+  status = 200
+
+[[redirects]]
+  from = "/track"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"

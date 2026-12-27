@@ -47,8 +47,11 @@ function createApp() {
     }
   });
 
-  // فحص صحة خفيف للـ keep-warm: مش بيلمس قاعدة البيانات، فقاعدة البيانات تفضل نايمة.
+  // فحص صحة خفيف: مش بيلمس قاعدة البيانات، فقاعدة البيانات تفضل نايمة.
   app.get('/healthz', (req, res) => res.json({ ok: true, uptime: Math.round(process.uptime()) }));
+
+  // أي طلب تاني بيستنى لحد ما الترحيلات وحساب الإدارة يخلصوا (مرة واحدة).
+  app.use((req, res, next) => { ensureReady().then(() => next()).catch(next); });
 
   // بعد أي طلب بيغيّر حاجة (بلاغ، رد، حالة، إشعار تجريبي) ابعت الإشعارات المستنية.
   app.use((req, res, next) => {
@@ -101,12 +104,25 @@ async function ensureAdmin() {
   console.log(`[seed] created admin "${username}"`);
 }
 
+// كل الشغل اللي لازم يتم مرة واحدة قبل أي طلب (ترحيلات + حساب الإدارة + الإشعارات).
+// على السيرفر العادي بيتنادى من start()، وعلى الاستضافة اللي بتشتغل بالطلب بيتنادى
+// من أول طلب (Netlify function).
+let readyPromise = null;
+function ensureReady() {
+  if (!readyPromise) {
+    readyPromise = (async () => {
+      await db.migrate();
+      await ensureAdmin();
+      await domain.getSettings();
+      await push.init();
+      push.startCatchup();
+    })().catch((err) => { readyPromise = null; throw err; });
+  }
+  return readyPromise;
+}
+
 async function start() {
-  await db.migrate();
-  await ensureAdmin();
-  await domain.getSettings();
-  await push.init();
-  push.startCatchup();
+  await ensureReady();
   const port = Number(process.env.PORT || 3000);
   const app = createApp();
   const server = app.listen(port, () => {
@@ -128,4 +144,4 @@ if (require.main === module) {
   start().catch((err) => { console.error(err); process.exit(1); });
 }
 
-module.exports = { createApp, start };
+module.exports = { createApp, start, ensureReady };
