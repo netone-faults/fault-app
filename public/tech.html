@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>بلاغاتك — الفني</title>
+<meta name="theme-color" content="#16161a">
+<link rel="manifest" href="/tech.webmanifest">
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="بلاغاتك">
+</head>
+<body>
+
+<div id="login-view" class="fa-shell fa-login" hidden>
+  <div class="fa-card">
+    <h1>بلاغاتك</h1>
+    <p class="fa-hint">ادخل بحسابك عشان تشوف البلاغات اللي اتبعتت لك.</p>
+    <div class="fa-field">
+      <label class="fa-label" for="l-user">اسم المستخدم</label>
+      <input id="l-user" class="fa-input is-ltr" autocomplete="username">
+    </div>
+    <div class="fa-field">
+      <label class="fa-label" for="l-pass">الباسورد</label>
+      <input id="l-pass" class="fa-input is-ltr" type="password" autocomplete="current-password">
+    </div>
+    <p class="fa-error" id="l-error" hidden></p>
+    <div class="fa-stack">
+      <button class="fa-btn" data-variant="primary" id="l-submit">دخول</button>
+    </div>
+  </div>
+</div>
+
+<div id="app-view" hidden>
+  <header class="fa-top">
+    <div class="fa-top-in">
+      <div class="fa-brand">
+        <div>
+          <h1 id="me-name">بلاغاتك</h1>
+          <p id="me-sub">البلاغات اللي اتبعتت لك</p>
+        </div>
+        <div class="fa-brand-side">
+          <span class="fa-toggle-label">صوت</span>
+          <button class="fa-switch" id="ring-toggle" aria-pressed="true" title="تنبيه الصوت">
+            <span class="fa-switch-knob"></span>
+          </button>
+          <button class="fa-btn fa-btn-sm" data-variant="ghost" id="logout">خروج</button>
+        </div>
+      </div>
+      <nav class="fa-nav" aria-label="أقسام">
+        <button data-tab="open" aria-current="page">شغال عليها</button>
+        <button data-tab="done">خلصتها</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="fa-shell">
+    <section id="tab-list">
+      <div class="fa-section">
+        <div class="fa-section-head">
+          <h2 id="list-title">شغال عليها</h2>
+          <button class="fa-btn fa-btn-sm" data-variant="ghost" id="refresh">تحديث</button>
+        </div>
+        <div id="ticket-list"></div>
+      </div>
+    </section>
+
+    <section id="tab-ticket" hidden>
+      <div class="fa-section">
+        <button class="fa-btn fa-btn-sm" data-variant="ghost" id="back-to-list">→ رجوع</button>
+        <div id="ticket-detail"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script src="/app.js"></script>
+<script src="/tech.js"></script>
+</body>
+</html>

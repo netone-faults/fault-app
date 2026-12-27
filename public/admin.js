@@ -1,0 +1,650 @@
+'use strict';
+(function () {
+  const FA = window.FA;
+  const { api, esc, fmtTime, timeAgo, PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER, chip, timeline, toast } = FA;
+  const $ = (id) => document.getElementById(id);
+
+  const state = {
+    user: null, tickets: [], stats: null, filter: 'all', technicians: [],
+    settings: null, detail: null, inbox: [], thread: null,
+    seen: new Set(), seeded: false, ring: localStorage.getItem('fa-ring') !== 'off',
+    alertTicket: null, timer: null,
+  };
+
+  // ---------------- الدخول ----------------
+  async function boot() {
+    setRing(state.ring, true);
+    try {
+      const me = await api('/api/auth/me');
+      if (me.user && me.user.role === 'admin') { state.user = me.user; return enterApp(); }
+    } catch (e) { /* ignore */ }
+    $('login-view').hidden = false;
+  }
+
+  function setRing(on, silent) {
+    state.ring = on;
+    localStorage.setItem('fa-ring', on ? 'on' : 'off');
+    $('ring-toggle').setAttribute('aria-pressed', String(on));
+    if (on && !silent) FA.arm();
+  }
+
+  $('ring-toggle').addEventListener('click', () => {
+    setRing(!state.ring);
+    if (state.ring) { FA.play((state.settings && state.settings.sounds.owner) || 'alarm'); }
+    else { FA.stop(); }
+  });
+
+  $('l-submit').addEventListener('click', login);
+  $('l-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
+
+  async function login() {
+    const btn = $('l-submit');
+    $('l-error').hidden = true;
+    btn.disabled = true;
+    try {
+      const res = await api('/api/auth/login', {
+        method: 'POST',
+        body: { role: 'admin', username: $('l-user').value.trim(), password: $('l-pass').value },
+      });
+      state.user = res;
+      await enterApp();
+    } catch (err) {
+      $('l-error').textContent = err.status === 401 ? 'اسم المستخدم أو الباسورد غلط.' : 'حصلت مشكلة. جرب تاني.';
+      $('l-error').hidden = false;
+    } finally { btn.disabled = false; }
+  }
+
+  $('logout').addEventListener('click', async () => {
+    await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    location.reload();
+  });
+
+  async function enterApp() {
+    $('login-view').hidden = true;
+    $('app-view').hidden = false;
+    $('whoami').textContent = state.user ? state.user.name : '';
+    FA.registerWorker();
+    navigator.serviceWorker?.addEventListener('message', (event) => {
+      if (event.data && event.data.type === 'fa-push') {
+        const payload = event.data.payload || {};
+        if (payload.kind === 'new_ticket' && state.ring) FA.play((state.settings && state.settings.sounds.owner) || 'alarm');
+        loadTickets(true);
+        loadInbox(true);
+      }
+    });
+    await Promise.all([loadSettings(), loadTickets(), loadTeam(), loadInbox(true)]);
+    startPolling();
+    openFromUrl();
+  }
+
+  function startPolling() {
+    clearInterval(state.timer);
+    state.timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if ($('tab-tickets').hidden) return;
+      loadTickets(true).catch(() => {});
+    }, 15000);
+  }
+
+  // ---------------- البلاغات ----------------
+  const FILTERS = [['all', 'الكل'], ['new', 'جديد'], ['dispatched', 'تم الإرسال للفني'], ['working', 'جاري العمل'], ['fixed', 'تم الإصلاح']];
+
+  function renderFilters() {
+    $('filters').innerHTML = FILTERS.map(([key, label]) =>
+      `<button type="button" class="fa-filter" data-filter="${key}" aria-pressed="${state.filter === key}">${esc(label)}</button>`
+    ).join('');
+    $('filters').querySelectorAll('[data-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => { state.filter = btn.dataset.filter; renderFilters(); loadTickets(); });
+    });
+  }
+
+  function renderStats() {
+    const s = state.stats || {};
+    const items = [['new', 'جديد'], ['dispatched', 'متبعت'], ['working', 'جاري'], ['fixed', 'متصلح']];
+    $('stats').innerHTML = items.map(([key, label]) =>
+      `<div class="fa-stat"><span class="fa-stat-num">${esc(s[key] || 0)}</span><span class="fa-stat-label">${esc(label)}</span></div>`
+    ).join('');
+  }
+
+  function renderList() {
+    const box = $('ticket-list');
+    if (!state.tickets.length) {
+      box.innerHTML = '<p class="fa-empty">مفيش بلاغات في الحالة دي.</p>';
+      return;
+    }
+    box.innerHTML = `<div class="fa-list">${state.tickets.map((t) => `
+      <button type="button" class="fa-item" data-id="${t.id}">
+        <span class="fa-item-main">
+          <span class="fa-item-title">بلاغ ${esc(t.number)} · ${esc(t.name)}</span>
+          <span class="fa-item-meta">${esc(t.problemLabel)} · ${esc(fmtTime(t.createdAt))}${t.technicianName ? ` · ${esc(t.technicianName)}` : ''}${t.source === 'whatsapp' ? ' · واتساب' : ''}</span>
+        </span>
+        ${chip(t.status)}
+      </button>`).join('')}</div>`;
+    box.querySelectorAll('[data-id]').forEach((btn) => {
+      btn.addEventListener('click', () => openTicket(Number(btn.dataset.id)));
+    });
+  }
+
+  async function loadTickets(silent) {
+    const data = await api(`/api/admin/tickets?status=${encodeURIComponent(state.filter)}`);
+    state.tickets = data.tickets;
+    state.stats = data.stats;
+    renderFilters();
+    renderStats();
+    renderList();
+    setInboxBadge(data.inboxUnread);
+    detectNew(data.tickets);
+    if (!silent) $('new-banner').hidden = true;
+  }
+
+  function detectNew(tickets) {
+    if (!state.seeded) {
+      tickets.forEach((t) => state.seen.add(t.number));
+      state.seeded = true;
+      return;
+    }
+    const fresh = tickets.filter((t) => !state.seen.has(t.number));
+    tickets.forEach((t) => state.seen.add(t.number));
+    if (!fresh.length) return;
+    const newest = fresh[0];
+    state.alertTicket = newest;
+    $('new-banner-title').textContent = `وصل بلاغ جديد رقم ${newest.number} — ${newest.name}`;
+    $('new-banner').hidden = false;
+    if (state.ring) {
+      const sound = (state.settings && state.settings.sounds.owner) || 'alarm';
+      FA.play(sound);
+    }
+  }
+
+  $('new-banner-open').addEventListener('click', () => {
+    if (state.alertTicket) openTicket(state.alertTicket.id);
+    FA.stop();
+    $('new-banner').hidden = true;
+  });
+  $('new-banner-stop').addEventListener('click', () => { FA.stop(); $('new-banner').hidden = true; });
+  $('refresh').addEventListener('click', () => loadTickets().catch(() => toast('التحديث ماجاش. جرب تاني.')));
+  $('back-to-list').addEventListener('click', () => {
+    FA.stop();
+    $('tab-ticket').hidden = true;
+    $('tab-tickets').hidden = false;
+    state.detail = null;
+    loadTickets(true).catch(() => {});
+  });
+
+  async function openTicket(id) {
+    try {
+      const data = await api(`/api/admin/tickets/${id}`);
+      state.detail = data.ticket;
+      $('tab-tickets').hidden = true;
+      $('tab-inbox').hidden = true;
+      $('tab-thread').hidden = true;
+      $('tab-team').hidden = true;
+      $('tab-settings').hidden = true;
+      $('tab-ticket').hidden = false;
+      renderDetail(data.ticket);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      toast('مش قادر أفتح البلاغ. جرب تاني.');
+    }
+  }
+
+  function renderDetail(ticket) {
+    const techOptions = state.technicians.filter((t) => t.active)
+      .map((t) => `<option value="${t.id}" ${ticket.technician && ticket.technician.id === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+    const problemOptions = PROBLEM_ORDER.map((key) =>
+      `<option value="${key}" ${ticket.problem === key ? 'selected' : ''}>${esc(PROBLEM[key].label)}</option>`).join('');
+    const statusButtons = ['working', 'fixed'].map((key) =>
+      `<button type="button" class="fa-statusbtn" data-status="${key}" aria-pressed="${ticket.status === key}" ${ticket.status === key ? 'disabled' : ''}>${esc(STATUS[key].label)}</button>`).join('');
+
+    $('ticket-detail').innerHTML = `
+      <div class="fa-card">
+        <div class="fa-card-head">
+          <div>
+            <p class="fa-kicker">بلاغ رقم</p>
+            <p class="fa-ticketno">${esc(ticket.number)}</p>
+            <p class="fa-card-sub">${esc(ticket.name)} · ${esc(ticket.problemLabel)} · ${esc(fmtTime(ticket.createdAt))}</p>
+          </div>
+          ${chip(ticket.status)}
+        </div>
+        <dl class="fa-facts">
+          <div><dt>الموبايل</dt><dd><a href="tel:+${esc(ticket.phone)}">+${esc(ticket.phone)}</a></dd></div>
+          <div><dt>رقم الخط أو الاشتراك</dt><dd>${esc(ticket.line || '—')}</dd></div>
+          <div><dt>المصدر</dt><dd>${ticket.source === 'whatsapp' ? 'واتساب' : ticket.source === 'web' ? 'صفحة العميل' : 'يدوي'}</dd></div>
+          <div><dt>الفني</dt><dd>${ticket.technician ? esc(ticket.technician.name) : 'لسه متعينش'}</dd></div>
+        </dl>
+        ${ticket.note ? `<p class="fa-quote">${esc(ticket.note)}</p>` : ''}
+        <div class="fa-row">
+          <a class="fa-btn fa-btn-sm" href="tel:+${esc(ticket.phone)}">اتصل بالعميل</a>
+          <a class="fa-btn fa-btn-sm" href="${FA.waLink(ticket.phone)}" target="_blank" rel="noopener">واتساب</a>
+        </div>
+      </div>
+
+      <div class="fa-card">
+        <p class="fa-label">نوع العطل</p>
+        <select class="fa-select" id="d-problem">${problemOptions}</select>
+
+        <p class="fa-label">إرسال لفني</p>
+        <select class="fa-select" id="d-tech">
+          <option value="">اختار الفني…</option>
+          ${techOptions}
+        </select>
+        <div class="fa-row">
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="d-assign">إرسال للفني</button>
+          <span class="fa-hint">${ticket.technician ? `متبعت لـ ${esc(ticket.technician.name)}` : 'لسه متبعتش لحد'}</span>
+        </div>
+
+        <p class="fa-label">الحالة</p>
+        <div class="fa-statusbar" id="d-status">${statusButtons}</div>
+
+        <p class="fa-label">ملاحظة داخلية (مش بتظهر للعميل)</p>
+        <textarea class="fa-input" id="d-note" rows="2" placeholder="مثال: العميل مش بيرد"></textarea>
+        <div class="fa-row">
+          <button type="button" class="fa-btn fa-btn-sm" id="d-note-add">ضيف الملاحظة</button>
+        </div>
+
+        <p class="fa-label">تسجيل صوتي (ملاحظة بصوتك)</p>
+        <div id="d-rec"></div>
+      </div>
+
+      <div class="fa-card">
+        <p class="fa-label">سجل البلاغ</p>
+        ${timeline(ticket.events, { audio: true })}
+      </div>`;
+
+    $('d-problem').addEventListener('change', async (event) => {
+      try {
+        const data = await api(`/api/admin/tickets/${ticket.id}`, { method: 'PATCH', body: { problem: event.target.value } });
+        state.detail = data.ticket;
+        renderDetail(data.ticket);
+        loadTickets(true).catch(() => {});
+        toast('نوع العطل اتحدث.');
+      } catch (e) { toast('مش قادر أحدّث نوع العطل.'); }
+    });
+
+    $('d-assign').addEventListener('click', async () => {
+      const techId = $('d-tech').value;
+      if (!techId) { toast('اختار الفني الأول.'); return; }
+      try {
+        const data = await api(`/api/admin/tickets/${ticket.id}/assign`, { method: 'POST', body: { technicianId: Number(techId) } });
+        state.detail = data.ticket;
+        renderDetail(data.ticket);
+        loadTickets(true).catch(() => {});
+        toast('البلاغ اتبعت للفني، والعميل هيتبلغ على الواتساب لو متظبط.');
+      } catch (e) { toast('الإرسال ماحصلش. جرب تاني.'); }
+    });
+
+    $('d-status').querySelectorAll('[data-status]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          const data = await api(`/api/admin/tickets/${ticket.id}/status`, { method: 'POST', body: { status: btn.dataset.status } });
+          state.detail = data.ticket;
+          renderDetail(data.ticket);
+          loadTickets(true).catch(() => {});
+          toast('الحالة اتحدثت.');
+        } catch (e) { toast('مش قادر أغيّر الحالة.'); }
+      });
+    });
+
+    $('d-note-add').addEventListener('click', async () => {
+      const body = $('d-note').value.trim();
+      if (!body) { toast('اكتب الملاحظة الأول.'); return; }
+      try {
+        const data = await api(`/api/admin/tickets/${ticket.id}/note`, { method: 'POST', body: { body } });
+        state.detail = data.ticket;
+        renderDetail(data.ticket);
+      } catch (e) { toast('الملاحظة ماحفظتش.'); }
+    });
+
+    FA.createRecorder($('d-rec'), {
+      label: 'سجّل تعليق صوتي',
+      onUpload: async (blob, durationMs) => {
+        const data = await api(`/api/admin/tickets/${ticket.id}/audio`, {
+          method: 'POST', raw: blob, contentType: blob.type || 'audio/webm',
+          headers: { 'x-duration-ms': String(durationMs || 0) },
+        });
+        state.detail = data.ticket;
+        renderDetail(data.ticket);
+        toast('التسجيل اتحفظ.');
+      },
+    });
+  }
+
+  // ---------------- رسايل تانية ----------------
+  function setInboxBadge(n) {
+    const badge = $('inbox-badge');
+    const count = Number(n || 0);
+    badge.textContent = String(count);
+    badge.hidden = count === 0;
+  }
+
+  async function loadInbox(silent) {
+    const data = await api('/api/admin/inbox');
+    state.inbox = data.threads;
+    setInboxBadge(data.unread);
+    if (!$('tab-inbox').hidden || !silent) renderInbox();
+  }
+
+  function renderInbox() {
+    const box = $('inbox-list');
+    if (!state.inbox.length) {
+      box.innerHTML = '<p class="fa-empty">مفيش رسايل تانية دلوقتي. كل رسالة واتساب بتوصل هنا لو مش عطل.</p>';
+      return;
+    }
+    box.innerHTML = `<div class="fa-list">${state.inbox.map((t) => `
+      <button type="button" class="fa-item" data-phone="${esc(t.phone)}">
+        <span class="fa-item-main">
+          <span class="fa-item-title">${esc(t.name || 'عميل واتساب')} ${t.unread ? `<span class="fa-chip fa-chip-new">${esc(t.unread)}</span>` : ''}</span>
+          <span class="fa-item-meta">${esc(t.last_type === 'audio' ? 'رسالة صوتية' : (t.last_body || 'مرفق'))}</span>
+          <span class="fa-item-meta">${esc(timeAgo(t.last_at))}</span>
+        </span>
+        <span class="fa-hint is-ltr">+${esc(t.phone)}</span>
+      </button>`).join('')}</div>`;
+    box.querySelectorAll('[data-phone]').forEach((btn) => {
+      btn.addEventListener('click', () => openThread(btn.dataset.phone));
+    });
+  }
+
+  async function openThread(phone) {
+    try {
+      const data = await api(`/api/admin/inbox/${encodeURIComponent(phone)}`);
+      state.thread = data;
+      $('tab-tickets').hidden = true;
+      $('tab-ticket').hidden = true;
+      $('tab-inbox').hidden = true;
+      $('tab-team').hidden = true;
+      $('tab-settings').hidden = true;
+      $('tab-thread').hidden = false;
+      renderThread();
+    } catch (e) { toast('مش قادر أفتح المحادثة.'); }
+  }
+
+  function renderThread() {
+    const thread = state.thread;
+    const name = (thread.messages.find((m) => m.direction === 'in' && m.name) || {}).name || 'عميل واتساب';
+    $('thread-head').innerHTML = `<div class="fa-card">
+      <div class="fa-card-head">
+        <div><p class="fa-card-title">${esc(name)}</p><p class="fa-card-sub is-ltr">+${esc(thread.phone)}</p></div>
+        <a class="fa-btn fa-btn-sm" href="${FA.waLink(thread.phone)}" target="_blank" rel="noopener">واتساب</a>
+      </div></div>`;
+
+    $('thread-body').innerHTML = thread.messages.length ? thread.messages.map((m) => {
+      const inbound = m.direction === 'in';
+      const text = m.type === 'audio' ? 'رسالة صوتية' : (m.body || (m.type === 'image' ? 'صورة' : `مرفق ${m.type}`));
+      const actions = inbound && m.status === 'new' ? `<div class="fa-row" style="margin-top:8px">
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" data-convert="${m.id}">حوّلها لبلاغ</button>
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="ghost" data-ignore="${m.id}">شيلها</button>
+        </div>` : '';
+      const audio = m.attachment_id ? `<audio class="fa-player" controls preload="none" src="/api/audio/${m.attachment_id}"></audio>` : '';
+      return `<div class="fa-card" style="${inbound ? '' : 'background:var(--ds-mint)'}">
+        <p class="fa-kicker">${inbound ? 'من العميل' : 'منك'} · ${esc(fmtTime(m.created_at))}${m.status === 'converted' ? ' · اتحولت لبلاغ' : ''}</p>
+        <p class="fa-note fa-msg" style="color:var(--ds-ink)">${esc(text)}</p>${audio}${actions}
+      </div>`;
+    }).join('') : '<p class="fa-empty">مفيش رسايل في المحادثة دي.</p>';
+
+    $('thread-body').querySelectorAll('[data-convert]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/admin/inbox/${btn.dataset.convert}/ticket`, { method: 'POST' });
+          toast(`اتعمل بلاغ رقم ${res.ticket.number}.`);
+          await loadInbox(true);
+          openTicket(res.ticket.id);
+        } catch (e) { toast('التحويل ماحصلش. جرب تاني.'); btn.disabled = false; }
+      });
+    });
+    $('thread-body').querySelectorAll('[data-ignore]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await api(`/api/admin/inbox/${btn.dataset.ignore}/ignore`, { method: 'POST' });
+          await openThread(thread.phone);
+          await loadInbox(true);
+        } catch (e) { toast('مش قادر أشيلها.'); }
+      });
+    });
+
+    $('reply-hint').textContent = state.settings && state.settings.__waConfigured === false
+      ? 'الواتساب مش متظبط على السيرفر، فالرد مش هيتبعت.' : '';
+  }
+
+  $('reply-send').addEventListener('click', async () => {
+    const body = $('reply-text').value.trim();
+    if (!body) { toast('اكتب الرد الأول.'); return; }
+    const btn = $('reply-send');
+    btn.disabled = true;
+    try {
+      await api(`/api/admin/inbox/${encodeURIComponent(state.thread.phone)}/reply`, { method: 'POST', body: { body } });
+      $('reply-text').value = '';
+      toast('الرد اتبعت.');
+      await openThread(state.thread.phone);
+      await loadInbox(true);
+    } catch (err) {
+      toast(err.data && err.data.error === 'whatsapp_not_configured'
+        ? 'الواتساب مش متظبط على السيرفر.' : 'الرد مابعتش. جرب تاني.');
+    } finally { btn.disabled = false; }
+  });
+
+  $('back-to-inbox').addEventListener('click', () => {
+    $('tab-thread').hidden = true;
+    $('tab-inbox').hidden = false;
+    renderInbox();
+  });
+
+  // ---------------- الفريق ----------------
+  async function loadTeam() {
+    const data = await api('/api/admin/technicians');
+    state.technicians = data.technicians;
+    renderTeam();
+  }
+
+  function renderTeam() {
+    const box = $('team-list');
+    if (!state.technicians.length) {
+      box.innerHTML = '<p class="fa-empty">لسه مفيش فنيين. ضيف أول واحد من تحت.</p>';
+      return;
+    }
+    box.innerHTML = state.technicians.map((t) => `
+      <div class="fa-card">
+        <div class="fa-card-head">
+          <div>
+            <p class="fa-card-title">${esc(t.name)}</p>
+            <p class="fa-card-sub is-ltr">${esc(t.username)} · ${esc(t.phone || '')}</p>
+          </div>
+          <button type="button" class="fa-switch" data-active="${t.id}" aria-pressed="${t.active}" title="مفعّل؟">
+            <span class="fa-switch-knob"></span>
+          </button>
+        </div>
+        <p class="fa-hint">شغال على ${esc(t.open_tickets)} بلاغ مفتوح</p>
+        <div class="fa-row">
+          <button type="button" class="fa-btn fa-btn-sm" data-reset="${t.id}">باسورد جديد</button>
+        </div>
+      </div>`).join('');
+
+    box.querySelectorAll('[data-active]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tech = state.technicians.find((t) => String(t.id) === btn.dataset.active);
+        try {
+          await api(`/api/admin/technicians/${tech.id}`, { method: 'PATCH', body: { active: !tech.active } });
+          await loadTeam();
+          toast(tech.active ? 'الفني اتوقف.' : 'الفني اتفعّل.');
+        } catch (e) { toast('مش قادر أغيّر حالة الفني.'); }
+      });
+    });
+    box.querySelectorAll('[data-reset]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tech = state.technicians.find((t) => String(t.id) === btn.dataset.reset);
+        const password = window.prompt(`باسورد جديد لـ ${tech.name} (6 حروف على الأقل):`);
+        if (!password) return;
+        try {
+          await api(`/api/admin/technicians/${tech.id}`, { method: 'PATCH', body: { password } });
+          toast('الباسورد اتغير. قوله للفني.');
+        } catch (e) { toast('مش قادر أغيّر الباسورد.'); }
+      });
+    });
+  }
+
+  $('add-tech').addEventListener('click', async () => {
+    $('n-error').hidden = true;
+    try {
+      await api('/api/admin/technicians', {
+        method: 'POST',
+        body: {
+          name: $('n-name').value.trim(), phone: $('n-phone').value.trim(),
+          username: $('n-user').value.trim(), password: $('n-pass').value,
+        },
+      });
+      ['n-name', 'n-phone', 'n-user', 'n-pass'].forEach((id) => { $(id).value = ''; });
+      await loadTeam();
+      toast('الفني اتضاف.');
+    } catch (err) {
+      const map = {
+        missing_name: 'اكتب اسم الفني.', missing_username: 'اكتب اسم المستخدم.',
+        weak_password: 'الباسورد لازم 6 حروف على الأقل.', username_taken: 'اسم المستخدم ده متاخد.',
+      };
+      $('n-error').textContent = map[err.data && err.data.error] || 'الفني ماضافش. جرب تاني.';
+      $('n-error').hidden = false;
+    }
+  });
+
+  // ---------------- الإعدادات ----------------
+  const SOUND_OPTIONS = {
+    owner: [['alarm', 'صفارة صاعدة طويلة (الافتراضي)'], ['siren', 'سارينة متقطعة'], ['beeps', 'تلات صفارات قصيرة']],
+    tech: [['tech', 'نغمة الفني (الافتراضي)'], ['ping', 'تين قصير'], ['pulse', 'نبض سريع']],
+    closed: [['chime', 'نغمة الإقفال (الافتراضي)'], ['ding', 'دينج واحدة'], ['soft', 'نغمتين هاديين']],
+  };
+  const SOUND_LABEL = { owner: 'بلاغ جديد عند الإدارة', tech: 'بلاغ جديد عند الفني', closed: 'إقفال عطل' };
+
+  async function loadSettings() {
+    const data = await api('/api/admin/settings');
+    state.settings = data.settings;
+    state.settings.__waConfigured = data.whatsappConfigured;
+    $('biz-name').textContent = data.settings.business_name || 'لوحة الإدارة';
+    $('s-biz').value = data.settings.business_name || '';
+    $('s-phone').value = data.settings.admin_phone || '';
+    $('wa-state').textContent = data.whatsappConfigured
+      ? 'الواتساب متظبط على السيرفر ✓' : 'الواتساب مش متظبط على السيرفر — ضيف المتغيرات في .env.';
+    renderSounds();
+    renderPushState();
+  }
+
+  function renderSounds() {
+    const sounds = (state.settings && state.settings.sounds) || {};
+    $('sound-rows').innerHTML = Object.keys(SOUND_OPTIONS).map((kind) => `
+      <div class="fa-soundrow">
+        <div class="fa-soundtext">
+          <p class="fa-soundtitle">${esc(SOUND_LABEL[kind])}</p>
+          <select class="fa-select" data-sound="${kind}">
+            ${SOUND_OPTIONS[kind].map(([id, label]) => `<option value="${id}" ${sounds[kind] === id ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+          </select>
+        </div>
+        <button type="button" class="fa-btn fa-btn-sm" data-preview="${kind}">جرّب</button>
+      </div>`).join('');
+
+    $('sound-rows').querySelectorAll('[data-preview]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kind = btn.dataset.preview;
+        const select = $('sound-rows').querySelector(`[data-sound="${kind}"]`);
+        FA.arm();
+        FA.play(select.value);
+      });
+    });
+    $('sound-rows').querySelectorAll('[data-sound]').forEach((select) => {
+      select.addEventListener('change', async () => {
+        try {
+          const data = await api('/api/admin/settings', { method: 'PATCH', body: { sounds: { [select.dataset.sound]: select.value } } });
+          state.settings = { ...data.settings, __waConfigured: state.settings.__waConfigured };
+          FA.play(select.value);
+          toast('الصوت اتحفظ.');
+        } catch (e) { toast('مش قادر أحفظ الصوت.'); }
+      });
+    });
+  }
+
+  async function renderPushState() {
+    const el = $('push-state');
+    if (!FA.pushSupported()) {
+      el.textContent = 'المتصفح ده مش بيدعم إشعارات الموبايل. على الآيفون لازم تضيف الصفحة للشاشة الرئيسية الأول.';
+      return;
+    }
+    const status = await FA.pushStatus();
+    if (status.state === 'on') el.textContent = 'الإشعارات شغالة على الجهاز ده ✓';
+    else if (status.state === 'blocked') el.textContent = 'الإشعارات متقفلة من إعدادات المتصفح. افتحها من إعدادات الموقع.';
+    else el.textContent = 'الإشعارات مش شغالة على الجهاز ده. اضغط «شغّل إشعارات الموبايل».';
+    const hint = $('push-hint');
+    if (FA.isIos() && !FA.standalone()) {
+      hint.textContent = 'على الآيفون: اضغط «مشاركة» ← «إضافة إلى الشاشة الرئيسية»، وبعدين افتح التطبيق من الأيقونة وشغّل الإشعارات من هنا.';
+      hint.hidden = false;
+    } else if (!state.settings || state.settings.__waConfigured === undefined) {
+      hint.hidden = true;
+    }
+  }
+
+  $('push-enable').addEventListener('click', async () => {
+    try {
+      FA.arm();
+      await FA.enablePush();
+      await renderPushState();
+      toast('الإشعارات اتفعّلت على الجهاز ده.');
+    } catch (err) {
+      const map = {
+        push_unsupported: 'المتصفح ده مش بيدعم الإشعارات.',
+        push_not_configured: 'مفاتيح الإشعارات مش متظبطة على السيرفر (VAPID).',
+        permission_denied: 'المتصفح رفض الإشعارات. اسمح بيها من إعدادات الموقع.',
+      };
+      toast(map[err.message] || 'الإشعارات ماتفعّلتش.');
+    }
+  });
+
+  $('push-disable').addEventListener('click', async () => {
+    await FA.disablePush();
+    await renderPushState();
+    toast('الإشعارات اتقفلت على الجهاز ده.');
+  });
+
+  $('push-test').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/push/test', { method: 'POST' });
+      toast(res.sent ? 'الإشعار التجريبي اتبعت.' : 'مفيش جهاز مسجل للإشعارات. شغّل الإشعارات الأول.');
+    } catch (e) { toast('الإشعار التجريبي مابعتش.'); }
+  });
+
+  $('save-settings').addEventListener('click', async () => {
+    try {
+      const data = await api('/api/admin/settings', {
+        method: 'PATCH',
+        body: { business_name: $('s-biz').value.trim(), admin_phone: $('s-phone').value.trim() },
+      });
+      state.settings = { ...data.settings, __waConfigured: state.settings.__waConfigured };
+      $('biz-name').textContent = data.settings.business_name || 'لوحة الإدارة';
+      toast('البيانات اتحفظت.');
+    } catch (e) { toast('مش قادر أحفظ البيانات.'); }
+  });
+
+  // ---------------- تابات ----------------
+  const TABS = ['tickets', 'inbox', 'team', 'settings'];
+  function showTab(name) {
+    TABS.forEach((tab) => { $(`tab-${tab}`).hidden = tab !== name; });
+    $('tab-ticket').hidden = true;
+    $('tab-thread').hidden = true;
+    document.querySelectorAll('.fa-nav [data-tab]').forEach((btn) => {
+      if (btn.dataset.tab === name) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+    if (name === 'tickets') loadTickets(true).catch(() => {});
+    if (name === 'inbox') loadInbox(false).catch(() => {});
+    if (name === 'team') loadTeam().catch(() => {});
+    if (name === 'settings') loadSettings().catch(() => {});
+  }
+  document.querySelectorAll('.fa-nav [data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => showTab(btn.dataset.tab));
+  });
+
+  function openFromUrl() {
+    const params = new URLSearchParams(location.search);
+    const number = params.get('t');
+    if (!number) return;
+    const ticket = state.tickets.find((t) => String(t.number) === String(number));
+    if (ticket) openTicket(ticket.id);
+  }
+
+  boot();
+})();

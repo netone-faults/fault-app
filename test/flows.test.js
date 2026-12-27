@@ -1,0 +1,448 @@
+'use strict';
+/*
+  اختبارات التدفقات الأساسية على قاعدة بيانات Postgres حقيقية.
+  شغّلها بـ: npm test
+*/
+const test = require('node:test');
+const assert = require('node:assert');
+const http = require('node:http');
+const https = require('node:https');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+// نقطة استقبال الإشعارات في الاختبار بشهادة موقعة ذاتيًا.
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+
+process.env.ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
+process.env.ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'test-admin-pass';
+process.env.WA_VERIFY_TOKEN = 'test-verify-token';
+process.env.WA_APP_SECRET = 'test-app-secret';
+
+const db = require('../src/db');
+const auth = require('../src/auth');
+const push = require('../src/push');
+const domain = require('../src/domain');
+const { createApp } = require('../src/server');
+
+let server;
+let base;
+let fakePush;
+let fakePushHits = [];
+let fakeGraph;
+let fakeGraphHits = [];
+let adminCookie;
+let techCookies = {};
+let techIds = {};
+
+function listen(handler) {
+  return new Promise((resolve) => {
+    const s = http.createServer(handler);
+    s.listen(0, '127.0.0.1', () => resolve({ server: s, url: `http://127.0.0.1:${s.address().port}` }));
+  });
+}
+
+// خدمة الإشعارات الحقيقية بتكلم https بس، فبنشغّل مستقبل وهمي بشهادة محلية.
+function listenHttps(handler) {
+  const pem = fs.readFileSync(path.join(__dirname, 'fixtures', 'localhost.pem'), 'utf8');
+  return new Promise((resolve) => {
+    const s = https.createServer({ key: pem, cert: pem }, handler);
+    s.listen(0, '127.0.0.1', () => resolve({ server: s, url: `https://127.0.0.1:${s.address().port}` }));
+  });
+}
+
+async function call(path, { method = 'GET', body, cookie, raw, headers = {} } = {}) {
+  const opts = { method, headers: { ...headers } };
+  if (cookie) opts.headers.cookie = cookie;
+  if (raw !== undefined) { opts.body = raw; opts.headers['content-type'] = headers['content-type'] || 'application/octet-stream'; }
+  else if (body !== undefined) { opts.body = JSON.stringify(body); opts.headers['content-type'] = 'application/json'; }
+  const res = await fetch(base + path, opts);
+  const text = await res.text();
+  let json = null;
+  try { json = text ? JSON.parse(text) : null; } catch (e) { json = { raw: text }; }
+  return { status: res.status, body: json, headers: res.headers, text };
+}
+
+function cookieFrom(res) {
+  const set = res.headers.get('set-cookie') || '';
+  return set.split(';')[0];
+}
+
+test.before(async () => {
+  await db.q('drop schema public cascade');
+  await db.q('create schema public');
+  await db.migrate(() => {});
+  await db.q('insert into admins (username, name, password_hash) values ($1,$2,$3)',
+    ['admin', 'أيمن', auth.hashPassword(process.env.ADMIN_PASSWORD)]);
+  const techs = [
+    ['محمود عبد الله', '01001234567', 'mahmoud'],
+    ['سامي فؤاد', '01122334455', 'samy'],
+  ];
+  for (const [name, phone, username] of techs) {
+    const row = await db.one(
+      'insert into technicians (name, phone, username, password_hash) values ($1,$2,$3,$4) returning id',
+      [name, domain.normalizePhone(phone), username, auth.hashPassword('tech1234')]
+    );
+    techIds[username] = Number(row.id);
+  }
+  if (!process.env.VAPID_PUBLIC_KEY) {
+    const keys = require('web-push').generateVAPIDKeys();
+    process.env.VAPID_PUBLIC_KEY = keys.publicKey;
+    process.env.VAPID_PRIVATE_KEY = keys.privateKey;
+  }
+  push.configure();
+  const app = createApp();
+  await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
+  base = `http://127.0.0.1:${server.address().port}`;
+
+  // نقطة استقبال وهمية لإشعارات الموبايل
+  const fp = await listenHttps((req, res) => {
+    let size = 0;
+    req.on('data', (c) => { size += c.length; });
+    req.on('end', () => {
+      fakePushHits.push({ url: req.url, headers: req.headers, size });
+      res.writeHead(201); res.end();
+    });
+  });
+  fakePush = fp.server;
+  process.env.FAKE_PUSH_URL = fp.url;
+
+  // Graph API وهمي لواتساب
+  const fg = await listen((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      fakeGraphHits.push({ method: req.method, url: req.url, body, auth: req.headers.authorization });
+      if (req.url.startsWith('/v21.0/media123')) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ url: `${fgUrl}/media-bytes`, mime_type: 'audio/ogg' }));
+        return;
+      }
+      if (req.url === '/media-bytes') {
+        res.writeHead(200, { 'content-type': 'audio/ogg' });
+        res.end(Buffer.from('OggS-fake-voice-note'));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ messages: [{ id: 'wamid.OUT' }] }));
+    });
+  });
+  fakeGraph = fg.server;
+  // eslint-disable-next-line prefer-const
+  var fgUrl = fg.url;
+  process.env.WA_GRAPH_BASE = fg.url;
+  process.env.WA_TOKEN = 'test-token';
+  process.env.WA_PHONE_NUMBER_ID = '1234567890';
+});
+
+test.after(async () => {
+  if (server) await new Promise((r) => server.close(r));
+  if (fakePush) await new Promise((r) => fakePush.close(r));
+  if (fakeGraph) await new Promise((r) => fakeGraph.close(r));
+  await db.close();
+});
+
+// ============ 1) العميل بيبلّغ ويتابع ============
+test('العميل يبلّغ عن عطل وياخد رقم بلاغ ويقدر يتابعه', async () => {
+  const res = await call('/api/public/tickets', {
+    method: 'POST',
+    body: { name: 'أحمد سيد', phone: '01012345678', line: '2345678', problem: 'outage', note: 'النت واقف' },
+  });
+  assert.equal(res.status, 201);
+  assert.ok(res.body.number >= 1041, 'رقم البلاغ لازم يبدأ من 1041');
+  const lookup = await call(`/api/public/tickets/${res.body.number}`);
+  assert.equal(lookup.status, 200);
+  assert.equal(lookup.body.ticket.status, 'new');
+  assert.equal(lookup.body.ticket.problemLabel, 'انقطاع كامل');
+  assert.equal(lookup.body.ticket.phone, undefined, 'صفحة العميل مش بترجع رقم الموبايل');
+});
+
+test('البلاغ برقم موبايل غلط بيترفض', async () => {
+  const res = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'x', phone: '123', line: '1', problem: 'outage' },
+  });
+  assert.equal(res.status, 400);
+  assert.ok(res.body.errors.phone);
+});
+
+// ============ 2) الإدارة والفني ============
+test('الإدارة تدخل وتوزّع البلاغ على فني، والفني يقفله', async () => {
+  const bad = await call('/api/auth/login', { method: 'POST', body: { role: 'admin', username: 'admin', password: 'wrong' } });
+  assert.equal(bad.status, 401);
+
+  const login = await call('/api/auth/login', { method: 'POST', body: { role: 'admin', username: 'admin', password: process.env.ADMIN_PASSWORD } });
+  assert.equal(login.status, 200);
+  adminCookie = cookieFrom(login);
+
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'هدى إبراهيم', phone: '01198765432', line: '9876543', problem: 'slow', note: 'السرعة ضعيفة' },
+  });
+  const number = created.body.number;
+
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  assert.equal(list.status, 200);
+  const ticket = list.body.tickets.find((t) => t.number === number);
+  assert.ok(ticket, 'البلاغ لازم يظهر في اللوحة');
+
+  const assigned = await call(`/api/admin/tickets/${ticket.id}/assign`, {
+    method: 'POST', cookie: adminCookie, body: { technicianId: techIds.mahmoud },
+  });
+  assert.equal(assigned.status, 200);
+  assert.equal(assigned.body.ticket.status, 'dispatched');
+  assert.equal(assigned.body.ticket.technician.name, 'محمود عبد الله');
+
+  // الفني بيدخل ويشوف بلاغه هو بس
+  const techLogin = await call('/api/auth/login', { method: 'POST', body: { role: 'tech', username: 'mahmoud', password: 'tech1234' } });
+  assert.equal(techLogin.status, 200);
+  techCookies.mahmoud = cookieFrom(techLogin);
+
+  const techList = await call('/api/tech/tickets', { cookie: techCookies.mahmoud });
+  assert.equal(techList.status, 200);
+  assert.ok(techList.body.tickets.every((t) => t.technician && t.technician.id === techIds.mahmoud));
+  assert.ok(techList.body.tickets.some((t) => t.number === number));
+
+  // بلاغ مش بتاعه
+  const other = await call(`/api/tech/tickets/${ticket.id + 999}`, { cookie: techCookies.mahmoud });
+  assert.equal(other.status, 404);
+
+  // بدأ الشغل + ملاحظة
+  const working = await call(`/api/tech/tickets/${ticket.id}/status`, { method: 'POST', cookie: techCookies.mahmoud, body: { status: 'working' } });
+  assert.equal(working.status, 200);
+  assert.equal(working.body.ticket.status, 'working');
+
+  const note = await call(`/api/tech/tickets/${ticket.id}/note`, { method: 'POST', cookie: techCookies.mahmoud, body: { body: 'الفني في الطريق' } });
+  assert.equal(note.status, 200);
+  assert.ok(note.body.ticket.events.some((e) => e.body === 'الفني في الطريق'));
+
+  // تسجيل صوتي
+  const audio = await call(`/api/tech/tickets/${ticket.id}/audio`, {
+    method: 'POST', cookie: techCookies.mahmoud, raw: Buffer.from('fake-webm-audio'),
+    headers: { 'content-type': 'audio/webm', 'x-duration-ms': '3100' },
+  });
+  assert.equal(audio.status, 201);
+  const audioEvent = audio.body.ticket.events.find((e) => e.type === 'audio');
+  assert.ok(audioEvent, 'التسجيل لازم يتسجل في البلاغ');
+  assert.equal(audioEvent.attachment.durationMs, 3100);
+
+  // قفل العطل
+  const fixed = await call(`/api/tech/tickets/${ticket.id}/status`, { method: 'POST', cookie: techCookies.mahmoud, body: { status: 'fixed' } });
+  assert.equal(fixed.status, 200);
+  assert.equal(fixed.body.ticket.status, 'fixed');
+  assert.ok(fixed.body.ticket.closedAt);
+
+  // العميل بيشوف «تم الإصلاح»
+  const publicView = await call(`/api/public/tickets/${number}`);
+  assert.equal(publicView.body.ticket.status, 'fixed');
+  assert.equal(publicView.body.ticket.technicianName, 'محمود عبد الله');
+  assert.ok(publicView.body.ticket.events.some((e) => e.statusLabel === 'تم الإصلاح'));
+  assert.ok(!publicView.body.ticket.events.some((e) => e.type === 'audio'), 'التسجيلات الصوتية داخلية');
+});
+
+test('الفني مش بيفتح بلاغ فني تاني', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'شركة النور', phone: '01234567890', line: '1122334', problem: 'router' },
+  });
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === created.body.number);
+  await call(`/api/admin/tickets/${ticket.id}/assign`, { method: 'POST', cookie: adminCookie, body: { technicianId: techIds.samy } });
+  const res = await call(`/api/tech/tickets/${ticket.id}`, { cookie: techCookies.mahmoud });
+  assert.equal(res.status, 403);
+});
+
+// ============ 3) تنبيه الإدارة + إشعار الموبايل ============
+test('بلاغ جديد بيولّد تنبيه للإدارة، والإشعار بيوصل لجهاز مسجل', async () => {
+  const login = await call('/api/auth/login', { method: 'POST', body: { role: 'admin', username: 'admin', password: process.env.ADMIN_PASSWORD } });
+  adminCookie = cookieFrom(login);
+
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.generateKeys();
+  const subscription = {
+    endpoint: `${process.env.FAKE_PUSH_URL}/push/admin-device`,
+    keys: {
+      p256dh: ecdh.getPublicKey().toString('base64url'),
+      auth: crypto.randomBytes(16).toString('base64url'),
+    },
+  };
+  const sub = await call('/api/push/subscribe', { method: 'POST', cookie: adminCookie, body: { subscription } });
+  assert.equal(sub.status, 201);
+
+  fakePushHits = [];
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'كريم فتحي', phone: '01555667788', line: '5566778', problem: 'outage' },
+  });
+  assert.equal(created.status, 201);
+
+  // التنبيه بيتسجل في صندوق الإشعارات
+  const pending = await db.one(
+    `select * from notifications where kind = 'new_ticket' and ticket_id = (select id from tickets where number = $1)`,
+    [created.body.number]
+  );
+  assert.ok(pending, 'لازم يتسجل تنبيه للإدارة');
+  assert.ok(pending.title.includes(String(created.body.number)));
+
+  // والإشعار بيتبعت فعلاً (Web Push مشفر) للجهاز
+  const result = await push.dispatchPending();
+  assert.ok(result.sent >= 1, 'لازم إشعار واحد على الأقل يتبعت');
+  assert.ok(fakePushHits.length >= 1, 'الجهاز المسجل لازم يستقبل طلب الإشعار');
+  const hit = fakePushHits[0];
+  assert.equal(hit.headers['content-encoding'], 'aes128gcm');
+  assert.ok(hit.headers.ttl, 'لازم TTL في الإشعار');
+  assert.ok(hit.size > 0);
+
+  const after = await db.one('select sent_count from notifications where id = $1', [pending.id]);
+  assert.equal(after.sent_count, 1);
+});
+
+// ============ 4) واتساب ============
+test('تصنيف رسايل واتساب: العطل بس هو اللي بيعمل بلاغ', () => {
+  const wa = require('../src/whatsapp');
+  const cases = [
+    ['النت واقف عندي من الصبح', true],
+    ['الراوتر بيفصل كل شوية', true],
+    ['في عطل في الخط', true],
+    ['السرعة بقت بطيئة بالليل', true],
+    ['النت عندكم بيقطع بكرة كمان؟', false],
+    ['هو النت شغال عندكم؟', false],
+    ['ممكن نتكلم؟', false],
+    ['السلام عليكم', false],
+    ['شكرا', false],
+  ];
+  for (const [text, expected] of cases) {
+    assert.equal(wa.looksLikeFault(text, 'text'), expected, `تصنيف غلط للرسالة: ${text}`);
+  }
+  assert.equal(wa.looksLikeFault('', 'voice'), true, 'الرسالة الصوتية بتتحسب عطل');
+});
+
+function sign(body) {
+  return `sha256=${crypto.createHmac('sha256', process.env.WA_APP_SECRET).update(body).digest('hex')}`;
+}
+
+function waPayload({ id, from, text, name = 'عميل واتساب', type = 'text', extra = {} }) {
+  return JSON.stringify({
+    object: 'whatsapp_business_account',
+    entry: [{
+      id: '1234',
+      changes: [{
+        field: 'messages',
+        value: {
+          contacts: [{ profile: { name }, wa_id: from }],
+          messages: [{ from, id, timestamp: '1735000000', type, text: type === 'text' ? { body: text } : undefined, ...extra }],
+        },
+      }],
+    }],
+  });
+}
+
+test('تحقق الـ webhook: challenge صح وتوقيع مرفوض', async () => {
+  const ok = await call('/webhook/whatsapp?hub.mode=subscribe&hub.verify_token=test-verify-token&hub.challenge=42');
+  assert.equal(ok.status, 200);
+  assert.equal(ok.text, '42');
+  const bad = await call('/webhook/whatsapp?hub.mode=subscribe&hub.verify_token=nope&hub.challenge=42');
+  assert.equal(bad.status, 403);
+
+  const body = waPayload({ id: 'wamid.BADSIG', from: '201555000999', text: 'النت واقف' });
+  const rejected = await call('/webhook/whatsapp', {
+    method: 'POST', raw: body, headers: { 'content-type': 'application/json', 'x-hub-signature-256': 'sha256=deadbeef' },
+  });
+  assert.equal(rejected.status, 401);
+});
+
+test('رسالة واتساب عن عطل بتعمل بلاغ وترد على العميل', async () => {
+  fakeGraphHits = [];
+  const body = waPayload({ id: 'wamid.FAULT1', from: '201555000111', text: 'النت واقف عندي من الصبح', name: 'عميل واتساب تجريبي' });
+  const res = await call('/webhook/whatsapp', {
+    method: 'POST', raw: body, headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(body) },
+  });
+  assert.equal(res.status, 200);
+
+  const ticket = await db.one('select * from tickets where phone = $1 order by id desc limit 1', ['201555000111']);
+  assert.ok(ticket, 'لازم يتعمل بلاغ من رسالة واتساب');
+  assert.equal(ticket.source, 'whatsapp');
+  assert.equal(ticket.status, 'new');
+
+  // الرد اتبعت فعلاً على Graph API
+  const send = fakeGraphHits.find((h) => h.url.endsWith('/messages'));
+  assert.ok(send, 'لازم رد يتبعت للعميل');
+  const payload = JSON.parse(send.body);
+  assert.equal(payload.to, '201555000111');
+  assert.ok(payload.text.body.includes(String(ticket.number)), 'الرد لازم فيه رقم البلاغ');
+
+  // رسالة تانية من نفس الرقم بتتضاف على نفس البلاغ، مش بلاغ جديد
+  const second = waPayload({ id: 'wamid.FAULT2', from: '201555000111', text: 'لسه واقف' });
+  await call('/webhook/whatsapp', { method: 'POST', raw: second, headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(second) } });
+  const count = await db.one('select count(*)::int as n from tickets where phone = $1', ['201555000111']);
+  assert.equal(count.n, 1, 'الرسالة التانية بتتضاف على البلاغ المفتوح');
+
+  // نفس الرسالة مرتين مايعملش بلاغين
+  const again = waPayload({ id: 'wamid.FAULT2', from: '201555000111', text: 'لسه واقف' });
+  await call('/webhook/whatsapp', { method: 'POST', raw: again, headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(again) } });
+  const count2 = await db.one('select count(*)::int as n from tickets where phone = $1', ['201555000111']);
+  assert.equal(count2.n, 1, 'التكرار مش بيعمل بلاغ تاني');
+});
+
+test('رسالة مش عطل بتروح «رسايل تانية» ومش بتزحم البلاغات، وتتحول لبلاغ بضغطة', async () => {
+  const before = await db.one('select count(*)::int as n from tickets');
+  const body = waPayload({ id: 'wamid.HI1', from: '201555000222', text: 'السلام عليكم', name: 'محمد جارنا' });
+  const res = await call('/webhook/whatsapp', {
+    method: 'POST', raw: body, headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(body) },
+  });
+  assert.equal(res.status, 200);
+  const after = await db.one('select count(*)::int as n from tickets');
+  assert.equal(after.n, before.n, 'السلام مايعملش بلاغ');
+
+  const login = await call('/api/auth/login', { method: 'POST', body: { role: 'admin', username: 'admin', password: process.env.ADMIN_PASSWORD } });
+  adminCookie = cookieFrom(login);
+
+  const inbox = await call('/api/admin/inbox', { cookie: adminCookie });
+  assert.equal(inbox.status, 200);
+  const thread = inbox.body.threads.find((t) => t.phone === '201555000222');
+  assert.ok(thread, 'الرسالة لازم تظهر في رسايل تانية');
+  assert.equal(inbox.body.unread >= 1, true);
+
+  const threadView = await call('/api/admin/inbox/201555000222', { cookie: adminCookie });
+  const msg = threadView.body.messages.find((m) => m.direction === 'in');
+  assert.equal(msg.body, 'السلام عليكم');
+
+  const converted = await call(`/api/admin/inbox/${msg.id}/ticket`, { method: 'POST', cookie: adminCookie });
+  assert.equal(converted.status, 201);
+  assert.ok(converted.body.ticket.number);
+  assert.equal(converted.body.ticket.source, 'whatsapp');
+
+  const afterConvert = await call('/api/admin/inbox', { cookie: adminCookie });
+  assert.ok(!afterConvert.body.threads.some((t) => t.phone === '201555000222' && t.unread > 0));
+});
+
+test('رد الإدارة من التطبيق بيتبعت على واتساب', async () => {
+  fakeGraphHits = [];
+  const res = await call('/api/admin/inbox/201555000222/reply', {
+    method: 'POST', cookie: adminCookie, body: { body: 'أهلاً بيك، ابعتلنا المشكلة وهنعملك بلاغ.' },
+  });
+  assert.equal(res.status, 200);
+  const send = fakeGraphHits.find((h) => h.url.endsWith('/messages'));
+  assert.ok(send, 'الرد لازم يتبعت على Graph API');
+  assert.equal(JSON.parse(send.body).to, '201555000222');
+});
+
+test('رسالة صوتية على واتساب بتتحفظ مع البلاغ', async () => {
+  const body = waPayload({
+    id: 'wamid.VOICE1', from: '201555000333', text: '', type: 'audio', name: 'عميل صوتي',
+    extra: { audio: { id: 'media123', mime_type: 'audio/ogg', voice: true } },
+  });
+  const res = await call('/webhook/whatsapp', {
+    method: 'POST', raw: body, headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(body) },
+  });
+  assert.equal(res.status, 200);
+  const ticket = await db.one('select * from tickets where phone = $1 order by id desc limit 1', ['201555000333']);
+  assert.ok(ticket);
+  const att = await db.one('select * from attachments where ticket_id = $1', [ticket.id]);
+  assert.ok(att, 'الرسالة الصوتية لازم تتحفظ');
+  assert.equal(att.kind, 'audio');
+  assert.ok(att.byte_size > 0);
+});
+
+test('أرقام الإدارة محمية من غير تسجيل دخول', async () => {
+  const res = await call('/api/admin/tickets');
+  assert.equal(res.status, 401);
+  const audio = await call('/api/audio/1');
+  assert.equal(audio.status, 404);
+});

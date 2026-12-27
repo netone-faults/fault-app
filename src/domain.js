@@ -1,0 +1,340 @@
+'use strict';
+// منطق البلاغات المشترك بين الـ API وواتساب.
+const db = require('./db');
+
+const PROBLEM_LABEL = {
+  outage: 'انقطاع كامل',
+  slow: 'بطء في السرعة',
+  router: 'مشكلة في الراوتر',
+  other: 'حاجة تانية',
+};
+
+const STATUS_LABEL = {
+  new: 'جديد',
+  dispatched: 'تم الإرسال للفني',
+  working: 'جاري العمل',
+  fixed: 'تم الإصلاح',
+};
+
+const STATUS_ORDER = ['new', 'dispatched', 'working', 'fixed'];
+
+const DEFAULT_SETTINGS = {
+  business_name: 'بلاغات النت',
+  admin_phone: '',
+  alert_enabled: true,
+  sounds: { owner: 'alarm', tech: 'tech', closed: 'chime' },
+  notify_whatsapp_on_new: true,
+};
+
+// يحوّل أي شكل رقم مصري لصيغة E.164 بدون + (201012345678)
+function normalizePhone(input) {
+  let digits = String(input || '').replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.startsWith('20')) return digits;
+  if (digits.startsWith('0')) return `20${digits.slice(1)}`;
+  if (digits.length === 10) return `20${digits}`;
+  return digits;
+}
+
+function isValidEgyptPhone(input) {
+  const intl = normalizePhone(input);
+  return /^201[0-9]{9}$/.test(intl);
+}
+
+const CAIRO = 'Africa/Cairo';
+
+function formatTime(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  try {
+    return new Intl.DateTimeFormat('ar-EG', {
+      timeZone: CAIRO, day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: true,
+    }).format(d);
+  } catch (_) {
+    return d.toISOString();
+  }
+}
+
+async function getSettings() {
+  const row = await db.one('select value from settings where key = $1', ['app']);
+  return { ...DEFAULT_SETTINGS, ...(row ? row.value : {}) };
+}
+
+async function saveSettings(patch) {
+  const current = await getSettings();
+  const next = { ...current, ...patch, sounds: { ...current.sounds, ...(patch.sounds || {}) } };
+  await db.q(
+    `insert into settings (key, value) values ('app', $1::jsonb)
+     on conflict (key) do update set value = excluded.value, updated_at = now()`,
+    [JSON.stringify(next)]
+  );
+  return next;
+}
+
+async function ensureCustomer(client, phone, name) {
+  const intl = normalizePhone(phone);
+  if (!intl) return null;
+  const row = await client.query(
+    `insert into customers (phone, name) values ($1, $2)
+     on conflict (phone) do update set name = coalesce(nullif(excluded.name, ''), customers.name)
+     returning id`,
+    [intl, name || null]
+  );
+  return Number(row.rows[0].id);
+}
+
+async function addNotification(client, { kind, ticketId, role, targetId, title, body, url, sound }) {
+  await client.query(
+    `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound)
+     values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [kind, ticketId, role, targetId || null, title, body || null, url || null, sound || null]
+  );
+}
+
+async function createTicket(input) {
+  const {
+    name, phone, line, problem, note, source = 'web', customerId = null,
+    actorType = 'customer', actorName = null, createdViaWhatsApp = false,
+  } = input;
+  const settings = await getSettings();
+  return db.tx(async (client) => {
+    const intl = normalizePhone(phone);
+    let custId = customerId;
+    if (!custId) custId = await ensureCustomer(client, intl, name);
+    const inserted = await client.query(
+      `insert into tickets (customer_id, name, phone, line_no, problem, note, status, source)
+       values ($1, $2, $3, $4, $5, $6, 'new', $7)
+       returning *`,
+      [custId, String(name || '').trim() || 'عميل', intl, line || null, problem || 'other', note || null, source]
+    );
+    const ticket = inserted.rows[0];
+    await client.query(
+      `insert into ticket_events (ticket_id, type, status, body, actor_type, actor_name, visible_to_customer)
+       values ($1, 'created', 'new', $2, $3, $4, true)`,
+      // رسالة واتساب بتتسجل في حدث لوحدها، فمش بنكرر نصها في حدث الإنشاء.
+      [ticket.id, createdViaWhatsApp ? null : (note || null), actorType, actorName || name || null]
+    );
+    if (createdViaWhatsApp) {
+      await client.query(
+        `insert into ticket_events (ticket_id, type, body, actor_type, actor_name, visible_to_customer)
+         values ($1, 'whatsapp', $2, 'whatsapp', $3, true)`,
+        [ticket.id, note || null, name || null]
+      );
+    }
+    if (settings.notify_whatsapp_on_new !== false) {
+      const label = PROBLEM_LABEL[problem] || PROBLEM_LABEL.other;
+      const from = source === 'whatsapp' ? ' · واتساب' : '';
+      await addNotification(client, {
+        kind: 'new_ticket',
+        ticketId: ticket.id,
+        role: 'admin',
+        title: `بلاغ جديد رقم ${ticket.number}`,
+        body: `${ticket.name} · ${label}${from}`,
+        url: `/admin.html?t=${ticket.number}`,
+        sound: settings.sounds.owner,
+      });
+    }
+    return ticket;
+  });
+}
+
+async function addEvent(ticketId, event) {
+  const {
+    type, status = null, body = null, actorType = 'system', actorId = null,
+    actorName = null, attachmentId = null, visible = true,
+  } = event;
+  const r = await db.q(
+    `insert into ticket_events (ticket_id, type, status, body, actor_type, actor_id, actor_name, attachment_id, visible_to_customer)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning *`,
+    [ticketId, type, status, body, actorType, actorId, actorName, attachmentId, visible]
+  );
+  return r.rows[0];
+}
+
+async function addAttachment({ ticketId = null, inboxId = null, kind, mime, data, durationMs = null, source = 'app', createdBy = null }) {
+  const r = await db.q(
+    `insert into attachments (ticket_id, wa_inbox_id, kind, mime, byte_size, duration_ms, data, source, created_by)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id, kind, mime, byte_size, duration_ms, created_at`,
+    [ticketId, inboxId, kind, mime, data.length, durationMs, data, source, createdBy]
+  );
+  return r.rows[0];
+}
+
+async function getTicketByNumber(number) {
+  return db.one('select * from tickets where number = $1', [Number(number)]);
+}
+
+async function getTicketById(id) {
+  return db.one('select * from tickets where id = $1', [Number(id)]);
+}
+
+async function ticketWithDetails(id) {
+  const ticket = await getTicketById(id);
+  if (!ticket) return null;
+  const events = await db.many(
+    `select e.*, a.kind as attachment_kind, a.mime as attachment_mime, a.duration_ms as attachment_duration
+       from ticket_events e
+       left join attachments a on a.id = e.attachment_id
+      where e.ticket_id = $1 order by e.created_at asc, e.id asc`,
+    [id]
+  );
+  const tech = ticket.technician_id
+    ? await db.one('select id, name, phone from technicians where id = $1', [ticket.technician_id])
+    : null;
+  return { ticket, events, technician: tech };
+}
+
+function serializeTicket(ticket, events = [], technician = null) {
+  return {
+    id: Number(ticket.id),
+    number: ticket.number,
+    name: ticket.name,
+    phone: ticket.phone,
+    line: ticket.line_no,
+    problem: ticket.problem,
+    problemLabel: PROBLEM_LABEL[ticket.problem] || PROBLEM_LABEL.other,
+    note: ticket.note,
+    status: ticket.status,
+    statusLabel: STATUS_LABEL[ticket.status],
+    source: ticket.source,
+    createdAt: ticket.created_at,
+    updatedAt: ticket.updated_at,
+    dispatchedAt: ticket.dispatched_at,
+    closedAt: ticket.closed_at,
+    technician: technician ? { id: Number(technician.id), name: technician.name, phone: technician.phone } : null,
+    events: events.map((e) => ({
+      id: Number(e.id),
+      type: e.type,
+      status: e.status,
+      statusLabel: e.status ? STATUS_LABEL[e.status] : null,
+      body: e.body,
+      actorType: e.actor_type,
+      actorName: e.actor_name,
+      at: e.created_at,
+      visibleToCustomer: e.visible_to_customer,
+      attachment: e.attachment_id ? {
+        id: Number(e.attachment_id), kind: e.attachment_kind, mime: e.attachment_mime, durationMs: e.attachment_duration,
+      } : null,
+    })),
+  };
+}
+
+function serializePublicTicket(ticket, events = [], technician = null) {
+  return {
+    number: ticket.number,
+    name: ticket.name,
+    problem: ticket.problem,
+    problemLabel: PROBLEM_LABEL[ticket.problem] || PROBLEM_LABEL.other,
+    status: ticket.status,
+    statusLabel: STATUS_LABEL[ticket.status],
+    createdAt: ticket.created_at,
+    technicianName: technician ? technician.name : null,
+    events: events
+      .filter((e) => e.visible_to_customer)
+      // لو البلاغ اتحول من فني لفني، العميل يشوف آخر إرسال بس.
+      .filter((e, i, arr) => e.type !== 'assign' || arr.filter((x) => x.type === 'assign').slice(-1)[0] === e)
+      .map((e) => ({
+        status: e.status,
+        statusLabel: e.status ? STATUS_LABEL[e.status] : null,
+        type: e.type,
+        body: e.body,
+        actorName: e.actor_name,
+        at: e.created_at,
+        attachment: e.attachment_id ? { id: Number(e.attachment_id), kind: e.attachment_kind } : null,
+      })),
+  };
+}
+
+// يغيّر الحالة ويضيف حدث + إشعارات حسب الحالة.
+async function changeStatus(ticketId, status, { actorType, actorId, actorName, note = null, visible = true }) {
+  const settings = await getSettings();
+  return db.tx(async (client) => {
+    const current = (await client.query('select * from tickets where id = $1 for update', [ticketId])).rows[0];
+    if (!current) return null;
+    const updated = (await client.query(
+      `update tickets set status = $2, updated_at = now(),
+              closed_at = case when $2 = 'fixed' then now() else closed_at end,
+              dispatched_at = case when $2 = 'dispatched' and dispatched_at is null then now() else dispatched_at end
+        where id = $1 returning *`,
+      [ticketId, status]
+    )).rows[0];
+    await client.query(
+      `insert into ticket_events (ticket_id, type, status, body, actor_type, actor_id, actor_name, visible_to_customer)
+       values ($1, 'status', $2, $3, $4, $5, $6, $7)`,
+      [ticketId, status, note, actorType, actorId || null, actorName || null, visible]
+    );
+    if (status === 'fixed' && current.status !== 'fixed') {
+      await addNotification(client, {
+        kind: 'ticket_closed',
+        ticketId,
+        role: 'admin',
+        title: `اتقفل بلاغ رقم ${updated.number}`,
+        body: `${updated.name}${actorName ? ` · ${actorName}` : ''}`,
+        url: `/admin.html?t=${updated.number}`,
+        sound: settings.sounds.closed,
+      });
+    }
+    return updated;
+  });
+}
+
+async function assignTicket(ticketId, technicianId, { actorId, actorName }) {
+  const settings = await getSettings();
+  return db.tx(async (client) => {
+    const tech = (await client.query('select * from technicians where id = $1 and active = true', [technicianId])).rows[0];
+    if (!tech) return { error: 'technician_not_found' };
+    const current = (await client.query('select * from tickets where id = $1 for update', [ticketId])).rows[0];
+    if (!current) return { error: 'ticket_not_found' };
+    const updated = (await client.query(
+      `update tickets set technician_id = $2, status = 'dispatched', dispatched_at = coalesce(dispatched_at, now()), updated_at = now()
+        where id = $1 returning *`,
+      [ticketId, technicianId]
+    )).rows[0];
+    await client.query(
+      `insert into ticket_events (ticket_id, type, status, body, actor_type, actor_id, actor_name, visible_to_customer)
+       values ($1, 'assign', 'dispatched', $2, 'admin', $3, $4, true)`,
+      [ticketId, `اتبعت لـ ${tech.name}`, actorId || null, actorName || null]
+    );
+    await addNotification(client, {
+      kind: 'tech_new_ticket',
+      ticketId,
+      role: 'tech',
+      targetId: Number(tech.id),
+      title: `بلاغ جديد ليك رقم ${updated.number}`,
+      body: `${updated.name} · ${PROBLEM_LABEL[updated.problem] || ''}`,
+      url: `/tech.html?t=${updated.number}`,
+      sound: settings.sounds.tech,
+    });
+    return { ticket: updated, technician: tech };
+  });
+}
+
+async function listTickets({ status = null, technicianId = null, limit = 100 } = {}) {
+  const params = [];
+  const where = [];
+  if (status && status !== 'all') { params.push(status); where.push(`t.status = $${params.length}`); }
+  if (technicianId) { params.push(technicianId); where.push(`t.technician_id = $${params.length}`); }
+  params.push(limit);
+  const rows = await db.many(
+    `select t.*, tech.name as technician_name, tech.phone as technician_phone
+       from tickets t left join technicians tech on tech.id = t.technician_id
+      ${where.length ? `where ${where.join(' and ')}` : ''}
+      order by t.created_at desc limit $${params.length}`,
+    params
+  );
+  return rows.map((row) => ({
+    ...serializeTicket(row, [], row.technician_id
+      ? { id: row.technician_id, name: row.technician_name, phone: row.technician_phone }
+      : null),
+    technicianName: row.technician_name || null,
+  }));
+}
+
+module.exports = {
+  PROBLEM_LABEL, STATUS_LABEL, STATUS_ORDER, DEFAULT_SETTINGS,
+  normalizePhone, isValidEgyptPhone, formatTime,
+  getSettings, saveSettings, ensureCustomer,
+  createTicket, addEvent, addAttachment, addNotification,
+  getTicketByNumber, getTicketById, ticketWithDetails,
+  serializeTicket, serializePublicTicket, changeStatus, assignTicket, listTickets,
+};

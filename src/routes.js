@@ -1,0 +1,441 @@
+'use strict';
+const express = require('express');
+const db = require('./db');
+const domain = require('./domain');
+const auth = require('./auth');
+const push = require('./push');
+const wa = require('./whatsapp');
+
+const router = express.Router();
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+// ---- حد بسيط لمعدل الطلبات (في الذاكرة) ----
+const buckets = new Map();
+function limited(key, max, windowMs) {
+  const now = Date.now();
+  const b = buckets.get(key);
+  if (!b || now - b.start > windowMs) { buckets.set(key, { start: now, count: 1 }); return false; }
+  b.count += 1;
+  return b.count > max;
+}
+function clientIp(req) {
+  return String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || 'unknown';
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of buckets) if (now - v.start > 3600_000) buckets.delete(k);
+}, 600_000).unref?.();
+
+function bad(res, error, extra = {}) {
+  return res.status(400).json({ error, ...extra });
+}
+
+// ================= المصادقة =================
+router.post('/auth/login', wrap(async (req, res) => {
+  const { role, username, password } = req.body || {};
+  const ip = clientIp(req);
+  if (limited(`login:${ip}`, 20, 10 * 60 * 1000)) return res.status(429).json({ error: 'too_many_attempts' });
+  if (!username || !password) return bad(res, 'missing_credentials');
+  let row = null;
+  if (role === 'tech') {
+    row = await db.one('select * from technicians where lower(username) = lower($1)', [username]);
+    if (row && !row.active) row = null;
+  } else {
+    row = await db.one('select * from admins where lower(username) = lower($1)', [username]);
+  }
+  if (!row || !auth.verifyPassword(password, row.password_hash)) {
+    return res.status(401).json({ error: 'wrong_credentials' });
+  }
+  const finalRole = role === 'tech' ? 'tech' : 'admin';
+  const token = await auth.createSession(finalRole, row.id);
+  res.cookie(auth.SESSION_COOKIE, token, auth.cookieOptions(req));
+  res.json({ role: finalRole, name: row.name, username: row.username });
+}));
+
+router.post('/auth/logout', wrap(async (req, res) => {
+  await auth.destroySession(req);
+  res.clearCookie(auth.SESSION_COOKIE, { path: '/' });
+  res.json({ ok: true });
+}));
+
+router.get('/auth/me', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  res.json({ user: user || null, pushKey: push.publicKey() });
+}));
+
+// ================= العملاء (من غير حساب) =================
+router.post('/public/tickets', wrap(async (req, res) => {
+  const ip = clientIp(req);
+  if (limited(`report:${ip}`, 30, 10 * 60 * 1000)) return res.status(429).json({ error: 'too_many_reports' });
+  const { name, phone, line, problem, note, photo } = req.body || {};
+  const errors = {};
+  if (!String(name || '').trim()) errors.name = 'اكتب اسمك.';
+  if (!domain.isValidEgyptPhone(phone)) errors.phone = 'الرقم لازم يكون 11 رقم ويبدأ بـ 01.';
+  if (!String(line || '').trim()) errors.line = 'اكتب رقم الخط أو الاشتراك.';
+  if (!['outage', 'slow', 'router', 'other'].includes(problem)) errors.problem = 'اختار نوع العطل.';
+  if (Object.keys(errors).length) return res.status(400).json({ error: 'validation', errors });
+
+  const ticket = await domain.createTicket({
+    name: String(name).trim(), phone, line: String(line).trim(), problem,
+    note: String(note || '').trim() || null, source: 'web', actorType: 'customer',
+  });
+
+  if (photo && photo.data && photo.mime) {
+    const buf = Buffer.from(String(photo.data), 'base64');
+    if (buf.length > 0 && buf.length <= 6 * 1024 * 1024 && /^image\//.test(photo.mime)) {
+      const att = await domain.addAttachment({
+        ticketId: ticket.id, kind: 'image', mime: photo.mime, data: buf, source: 'web', createdBy: ticket.name,
+      });
+      await domain.addEvent(ticket.id, {
+        type: 'photo', body: 'صورة من العميل', actorType: 'customer', actorName: ticket.name,
+        attachmentId: att.id, visible: false,
+      });
+    }
+  }
+  res.status(201).json({ number: ticket.number, status: ticket.status });
+}));
+
+router.get('/public/tickets/:number', wrap(async (req, res) => {
+  const ip = clientIp(req);
+  if (limited(`lookup:${ip}`, 120, 10 * 60 * 1000)) return res.status(429).json({ error: 'too_many_lookups' });
+  const number = Number(String(req.params.number).replace(/[^0-9]/g, ''));
+  if (!number) return bad(res, 'bad_number');
+  const ticket = await domain.getTicketByNumber(number);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  const events = await db.many(
+    `select e.*, a.kind as attachment_kind from ticket_events e
+       left join attachments a on a.id = e.attachment_id
+      where e.ticket_id = $1 order by e.created_at asc, e.id asc`,
+    [ticket.id]
+  );
+  const tech = ticket.technician_id
+    ? await db.one('select id, name, phone from technicians where id = $1', [ticket.technician_id])
+    : null;
+  res.json({ ticket: domain.serializePublicTicket(ticket, events, tech) });
+}));
+
+// ================= الإدارة =================
+router.use('/admin', auth.requireRole('admin'));
+
+router.get('/admin/tickets', wrap(async (req, res) => {
+  const tickets = await domain.listTickets({ status: req.query.status || 'all' });
+  const statsRows = await db.many('select status, count(*)::int as n from tickets group by status');
+  const stats = { new: 0, dispatched: 0, working: 0, fixed: 0, total: 0 };
+  for (const row of statsRows) { stats[row.status] = row.n; stats.total += row.n; }
+  const inbox = await db.one(`select count(*)::int as unread, count(distinct phone)::int as threads from wa_inbox where status = 'new'`);
+  res.json({ tickets, stats, inboxUnread: inbox.unread, inboxThreads: inbox.threads });
+}));
+
+router.get('/admin/tickets/:id', wrap(async (req, res) => {
+  const data = await domain.ticketWithDetails(req.params.id);
+  if (!data) return res.status(404).json({ error: 'not_found' });
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+}));
+
+router.patch('/admin/tickets/:id', wrap(async (req, res) => {
+  const { problem, line, name, note } = req.body || {};
+  const ticket = await domain.getTicketById(req.params.id);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  const next = {
+    problem: ['outage', 'slow', 'router', 'other'].includes(problem) ? problem : ticket.problem,
+    line_no: typeof line === 'string' ? line.trim() : ticket.line_no,
+    name: typeof name === 'string' && name.trim() ? name.trim() : ticket.name,
+    note: typeof note === 'string' ? note.trim() : ticket.note,
+  };
+  await db.q(
+    'update tickets set problem = $2, line_no = $3, name = $4, note = $5, updated_at = now() where id = $1',
+    [ticket.id, next.problem, next.line_no, next.name, next.note]
+  );
+  const data = await domain.ticketWithDetails(ticket.id);
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+}));
+
+router.post('/admin/tickets/:id/assign', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const result = await domain.assignTicket(req.params.id, Number(req.body?.technicianId), {
+    actorId: user.id, actorName: user.name,
+  });
+  if (result.error) return res.status(400).json({ error: result.error });
+  wa.notifyAssigned(result.ticket, result.technician).catch(() => {});
+  const data = await domain.ticketWithDetails(result.ticket.id);
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+}));
+
+router.post('/admin/tickets/:id/status', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const status = req.body?.status;
+  if (!['new', 'dispatched', 'working', 'fixed'].includes(status)) return bad(res, 'bad_status');
+  const updated = await domain.changeStatus(req.params.id, status, {
+    actorType: 'admin', actorId: user.id, actorName: user.name, note: req.body?.note || null,
+  });
+  if (!updated) return res.status(404).json({ error: 'not_found' });
+  if (status === 'fixed') wa.notifyFixed(updated).catch(() => {});
+  const data = await domain.ticketWithDetails(updated.id);
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+}));
+
+router.post('/admin/tickets/:id/note', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const body = String(req.body?.body || '').trim();
+  if (!body) return bad(res, 'empty_note');
+  await domain.addEvent(req.params.id, {
+    type: 'note', body, actorType: 'admin', actorId: user.id, actorName: user.name, visible: false,
+  });
+  const data = await domain.ticketWithDetails(req.params.id);
+  if (!data) return res.status(404).json({ error: 'not_found' });
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+}));
+
+router.get('/admin/technicians', wrap(async (req, res) => {
+  const rows = await db.many(
+    `select t.id, t.name, t.phone, t.username, t.active, t.created_at,
+            (select count(*)::int from tickets k where k.technician_id = t.id and k.status <> 'fixed') as open_tickets
+       from technicians t order by t.active desc, t.name asc`
+  );
+  res.json({ technicians: rows });
+}));
+
+router.post('/admin/technicians', wrap(async (req, res) => {
+  const { name, phone, username, password } = req.body || {};
+  if (!String(name || '').trim()) return bad(res, 'missing_name');
+  if (!String(username || '').trim()) return bad(res, 'missing_username');
+  if (String(password || '').length < 6) return bad(res, 'weak_password');
+  try {
+    const row = await db.one(
+      `insert into technicians (name, phone, username, password_hash) values ($1, $2, $3, $4)
+       returning id, name, phone, username, active`,
+      [String(name).trim(), domain.normalizePhone(phone), String(username).trim(), auth.hashPassword(password)]
+    );
+    res.status(201).json({ technician: row });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'username_taken' });
+    throw err;
+  }
+}));
+
+router.patch('/admin/technicians/:id', wrap(async (req, res) => {
+  const { name, phone, username, password, active } = req.body || {};
+  const current = await db.one('select * from technicians where id = $1', [req.params.id]);
+  if (!current) return res.status(404).json({ error: 'not_found' });
+  const nextName = typeof name === 'string' && name.trim() ? name.trim() : current.name;
+  const nextPhone = typeof phone === 'string' ? domain.normalizePhone(phone) : current.phone;
+  const nextUser = typeof username === 'string' && username.trim() ? username.trim() : current.username;
+  const nextActive = typeof active === 'boolean' ? active : current.active;
+  const hash = typeof password === 'string' && password.length >= 6 ? auth.hashPassword(password) : current.password_hash;
+  try {
+    const row = await db.one(
+      `update technicians set name = $2, phone = $3, username = $4, active = $5, password_hash = $6
+        where id = $1 returning id, name, phone, username, active`,
+      [current.id, nextName, nextPhone, nextUser, nextActive, hash]
+    );
+    if (!nextActive) await db.q('delete from sessions where role = $1 and subject_id = $2', ['tech', current.id]);
+    res.json({ technician: row });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'username_taken' });
+    throw err;
+  }
+}));
+
+// ---- رسايل تانية: واتساب مش أعطال ----
+router.get('/admin/inbox', wrap(async (req, res) => {
+  const threads = await wa.inboxThreads();
+  const unread = threads.reduce((sum, t) => sum + Number(t.unread || 0), 0);
+  res.json({ threads, unread });
+}));
+
+router.get('/admin/inbox/:phone', wrap(async (req, res) => {
+  const thread = await wa.inboxThread(req.params.phone);
+  res.json(thread);
+}));
+
+router.post('/admin/inbox/:phone/reply', wrap(async (req, res) => {
+  const body = String(req.body?.body || '').trim();
+  if (!body) return bad(res, 'empty_reply');
+  if (!wa.isConfigured()) return res.status(409).json({ error: 'whatsapp_not_configured' });
+  const result = await wa.replyTo(req.params.phone, body);
+  if (result.error) return res.status(502).json({ error: 'send_failed', detail: result.error });
+  res.json({ ok: true, id: result.id || null });
+}));
+
+router.post('/admin/inbox/:id/ticket', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const result = await wa.convertInboxToTicket(req.params.id, { actorId: user.id, actorName: user.name });
+  if (result.error) return res.status(404).json({ error: result.error });
+  const data = await domain.ticketWithDetails(result.ticket.id);
+  res.status(201).json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician), already: Boolean(result.already) });
+}));
+
+router.post('/admin/inbox/:id/ignore', wrap(async (req, res) => {
+  await wa.ignoreInbox(req.params.id);
+  res.json({ ok: true });
+}));
+
+router.get('/admin/settings', wrap(async (req, res) => {
+  res.json({ settings: await domain.getSettings(), pushConfigured: push.isConfigured(), whatsappConfigured: wa.isConfigured() });
+}));
+
+router.patch('/admin/settings', wrap(async (req, res) => {
+  const body = req.body || {};
+  const patch = {};
+  if (typeof body.business_name === 'string') patch.business_name = body.business_name.slice(0, 80);
+  if (typeof body.admin_phone === 'string') patch.admin_phone = domain.normalizePhone(body.admin_phone);
+  if (typeof body.alert_enabled === 'boolean') patch.alert_enabled = body.alert_enabled;
+  if (typeof body.notify_whatsapp_on_new === 'boolean') patch.notify_whatsapp_on_new = body.notify_whatsapp_on_new;
+  if (body.sounds && typeof body.sounds === 'object') {
+    const allowed = { owner: ['alarm', 'siren', 'beeps'], tech: ['tech', 'ping', 'pulse'], closed: ['chime', 'ding', 'soft'] };
+    patch.sounds = {};
+    for (const key of Object.keys(allowed)) {
+      if (allowed[key].includes(body.sounds[key])) patch.sounds[key] = body.sounds[key];
+    }
+  }
+  res.json({ settings: await domain.saveSettings(patch) });
+}));
+
+// ================= الفنيين =================
+router.use('/tech', auth.requireRole('tech'));
+
+router.get('/tech/tickets', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const tickets = await domain.listTickets({ status: req.query.status || 'all', technicianId: user.id });
+  res.json({ tickets, me: { id: user.id, name: user.name } });
+}));
+
+async function techTicket(req, res) {
+  const user = await auth.currentUser(req);
+  const data = await domain.ticketWithDetails(req.params.id);
+  if (!data) { res.status(404).json({ error: 'not_found' }); return null; }
+  if (Number(data.ticket.technician_id) !== user.id) { res.status(403).json({ error: 'not_yours' }); return null; }
+  return { user, data };
+}
+
+router.get('/tech/tickets/:id', wrap(async (req, res) => {
+  const ctx = await techTicket(req, res);
+  if (!ctx) return;
+  res.json({ ticket: domain.serializeTicket(ctx.data.ticket, ctx.data.events, ctx.data.technician) });
+}));
+
+router.post('/tech/tickets/:id/status', wrap(async (req, res) => {
+  const ctx = await techTicket(req, res);
+  if (!ctx) return;
+  const status = req.body?.status;
+  if (!['working', 'fixed'].includes(status)) return bad(res, 'bad_status');
+  const updated = await domain.changeStatus(ctx.data.ticket.id, status, {
+    actorType: 'technician', actorId: ctx.user.id, actorName: ctx.user.name, note: req.body?.note || null,
+  });
+  if (status === 'fixed') wa.notifyFixed(updated).catch(() => {});
+  const data = await domain.ticketWithDetails(updated.id);
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+}));
+
+router.post('/tech/tickets/:id/note', wrap(async (req, res) => {
+  const ctx = await techTicket(req, res);
+  if (!ctx) return;
+  const body = String(req.body?.body || '').trim();
+  if (!body) return bad(res, 'empty_note');
+  await domain.addEvent(ctx.data.ticket.id, {
+    type: 'note', body, actorType: 'technician', actorId: ctx.user.id, actorName: ctx.user.name, visible: true,
+  });
+  await db.q('update tickets set updated_at = now() where id = $1', [ctx.data.ticket.id]);
+  const data = await domain.ticketWithDetails(ctx.data.ticket.id);
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+}));
+
+// ================= المرفقات الصوتية =================
+async function canPlayAudio(req) {
+  const user = await auth.currentUser(req);
+  if (!user) return null;
+  const att = await db.one(
+    `select a.*, t.technician_id from attachments a left join tickets t on t.id = a.ticket_id where a.id = $1`,
+    [req.params.id]
+  );
+  if (!att) return null;
+  if (user.role === 'admin') return att;
+  if (user.role === 'tech' && Number(att.technician_id) === user.id) return att;
+  return null;
+}
+
+router.get('/audio/:id', wrap(async (req, res) => {
+  const att = await canPlayAudio(req);
+  if (!att) return res.status(404).json({ error: 'not_found' });
+  res.setHeader('Content-Type', att.mime);
+  res.setHeader('Content-Length', att.byte_size);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.end(att.data);
+}));
+
+function audioUploader(req, res, next) {
+  express.raw({ type: ['audio/*', 'application/octet-stream'], limit: '10mb' })(req, res, next);
+}
+
+async function saveAudio(req, res, { actorType, actorId, actorName, visible }) {
+  const ticketId = Number(req.params.id);
+  const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  if (!buf.length) return bad(res, 'empty_audio');
+  const mime = String(req.headers['content-type'] || 'audio/webm').split(';')[0];
+  const durationMs = Number(req.headers['x-duration-ms'] || 0) || null;
+  const att = await domain.addAttachment({
+    ticketId, kind: 'audio', mime, data: buf, durationMs, source: 'app', createdBy: actorName,
+  });
+  await domain.addEvent(ticketId, {
+    type: 'audio', body: `تسجيل صوتي من ${actorName}`, actorType, actorId,
+    actorName, attachmentId: att.id, visible,
+  });
+  await db.q('update tickets set updated_at = now() where id = $1', [ticketId]);
+  const data = await domain.ticketWithDetails(ticketId);
+  if (!data) return res.status(404).json({ error: 'not_found' });
+  return res.status(201).json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+}
+
+router.post('/admin/tickets/:id/audio', audioUploader, wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  await saveAudio(req, res, { actorType: 'admin', actorId: user.id, actorName: user.name, visible: false });
+}));
+
+router.post('/tech/tickets/:id/audio', audioUploader, wrap(async (req, res) => {
+  const ctx = await techTicket(req, res);
+  if (!ctx) return;
+  await saveAudio(req, res, { actorType: 'technician', actorId: ctx.user.id, actorName: ctx.user.name, visible: false });
+}));
+
+// ================= إشعارات الموبايل =================
+router.get('/push/key', wrap(async (req, res) => {
+  res.json({ key: push.publicKey(), configured: push.isConfigured() });
+}));
+
+router.post('/push/subscribe', auth.requireAny, wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const sub = req.body?.subscription || req.body;
+  if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) return bad(res, 'bad_subscription');
+  await db.q(
+    `insert into push_subscriptions (role, subject_id, endpoint, p256dh, auth, user_agent)
+     values ($1, $2, $3, $4, $5, $6)
+     on conflict (endpoint) do update set role = excluded.role, subject_id = excluded.subject_id,
+       p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent`,
+    [user.role, user.id, sub.endpoint, sub.keys.p256dh, sub.keys.auth, String(req.headers['user-agent'] || '').slice(0, 200)]
+  );
+  res.status(201).json({ ok: true });
+}));
+
+router.post('/push/unsubscribe', auth.requireAny, wrap(async (req, res) => {
+  const endpoint = req.body?.endpoint;
+  if (endpoint) await db.q('delete from push_subscriptions where endpoint = $1', [endpoint]);
+  res.json({ ok: true });
+}));
+
+router.post('/push/test', auth.requireAny, wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  await db.q(
+    `insert into notifications (kind, target_role, target_id, title, body, url)
+     values ('test', $1, $2, $3, $4, $5)`,
+    [user.role, user.id, 'إشعار تجريبي', 'لو الإشعار ده وصلك والشاشة مقفولة، يبقى كل حاجة شغالة.', '/']
+  );
+  const result = await push.dispatchPending();
+  res.json({ ok: true, ...result });
+}));
+
+router.get('/health', wrap(async (req, res) => {
+  await db.one('select 1 as ok');
+  res.json({ ok: true, push: push.isConfigured(), whatsapp: wa.isConfigured() });
+}));
+
+module.exports = router;

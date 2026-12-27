@@ -1,0 +1,225 @@
+'use strict';
+(function () {
+  const { api, esc, fmtTime, PROBLEM, PROBLEM_ORDER, STATUS, chip, timeline, toast } = window.FA;
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- التابات ----------
+  function showTab(name) {
+    const tab = name === 'track' ? 'track' : 'report';
+    $('view-report').hidden = tab !== 'report';
+    $('view-track').hidden = tab !== 'track';
+    document.querySelectorAll('.fa-nav a').forEach((a) => {
+      if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+    if (tab === 'track') renderSaved();
+  }
+
+  function currentTab() {
+    return location.hash.replace('#', '') === 'track' ? 'track' : 'report';
+  }
+
+  window.addEventListener('hashchange', () => showTab(currentTab()));
+
+  // ---------- اختيار نوع العطل ----------
+  let problem = null;
+  const options = $('f-problem');
+  PROBLEM_ORDER.forEach((key) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'fa-option';
+    btn.setAttribute('aria-pressed', 'false');
+    btn.dataset.key = key;
+    btn.innerHTML = `<span class="fa-dot" aria-hidden="true"></span>
+      <span class="fa-option-text"><span class="fa-option-label">${esc(PROBLEM[key].label)}</span>
+      <span class="fa-option-hint">${esc(PROBLEM[key].hint)}</span></span>`;
+    btn.addEventListener('click', () => {
+      problem = key;
+      options.querySelectorAll('.fa-option').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.key === key)));
+      $('e-problem').hidden = true;
+    });
+    options.appendChild(btn);
+  });
+
+  // ---------- الصورة ----------
+  let photo = null;
+  $('f-photo').addEventListener('change', (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) { toast('الصورة كبيرة. خد صورة أصغر من 5 ميجا.'); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      photo = { mime: file.type || 'image/jpeg', data: String(reader.result).split(',')[1] || '' };
+      $('photo-img').src = String(reader.result);
+      $('photo-preview').hidden = false;
+      $('photo-label').textContent = 'غيّر الصورة';
+    };
+    reader.readAsDataURL(file);
+  });
+  $('photo-clear').addEventListener('click', () => {
+    photo = null;
+    $('photo-preview').hidden = true;
+    $('photo-label').textContent = 'اختار صورة';
+    $('f-photo').value = '';
+  });
+
+  // ---------- إرسال البلاغ ----------
+  function setError(field, message) {
+    const el = $(`e-${field}`);
+    if (!el) return;
+    el.textContent = message || '';
+    el.hidden = !message;
+  }
+
+  function clearErrors() {
+    ['name', 'phone', 'line', 'problem'].forEach((f) => setError(f, ''));
+  }
+
+  function validate() {
+    const name = $('f-name').value.trim();
+    const phone = $('f-phone').value.replace(/[^0-9]/g, '');
+    const line = $('f-line').value.trim();
+    let ok = true;
+    if (!name) { setError('name', 'اكتب اسمك.'); ok = false; }
+    if (!phone) { setError('phone', 'اكتب رقم الموبايل.'); ok = false; }
+    else if (!/^01[0-9]{9}$/.test(phone)) { setError('phone', 'الرقم لازم يكون 11 رقم ويبدأ بـ 01.'); ok = false; }
+    if (!line) { setError('line', 'اكتب رقم الخط أو الاشتراك.'); ok = false; }
+    if (!problem) { setError('problem', 'اختار نوع العطل.'); ok = false; }
+    return ok;
+  }
+
+  const submitBtn = $('submit-report');
+  submitBtn.addEventListener('click', async () => {
+    clearErrors();
+    if (!validate()) return;
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'بيبعت…';
+    try {
+      const result = await api('/api/public/tickets', {
+        method: 'POST',
+        body: {
+          name: $('f-name').value.trim(),
+          phone: $('f-phone').value.trim(),
+          line: $('f-line').value.trim(),
+          problem,
+          note: $('f-note').value.trim(),
+          photo,
+        },
+      });
+      rememberNumber(result.number);
+      showDone(result.number);
+    } catch (err) {
+      if (err.data && err.data.errors) {
+        Object.keys(err.data.errors).forEach((field) => setError(field, err.data.errors[field]));
+      } else if (err.status === 429) {
+        toast('حاولت كتير في وقت قصير. استنى شوية وجرب تاني.');
+      } else {
+        toast('حصلت مشكلة وإحنا بنبعت البلاغ. جرب تاني.');
+      }
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'ابعت البلاغ';
+    }
+  });
+
+  function showDone(number) {
+    $('done-number').textContent = number;
+    $('done-facts').innerHTML = `
+      <div><dt>الاسم</dt><dd>${esc($('f-name').value.trim())}</dd></div>
+      <div><dt>نوع العطل</dt><dd>${esc((PROBLEM[problem] || {}).label || '')}</dd></div>
+      <div><dt>رقم الخط أو الاشتراك</dt><dd>${esc($('f-line').value.trim())}</dd></div>
+      <div><dt>وقت البلاغ</dt><dd>${esc(fmtTime(new Date()))}</dd></div>`;
+    $('report-form-wrap').hidden = true;
+    $('report-done').hidden = false;
+    $('done-track').onclick = () => {
+      $('t-number').value = String(number);
+      location.hash = '#track';
+      lookup();
+    };
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  $('done-again').addEventListener('click', () => {
+    $('report-done').hidden = true;
+    $('report-form-wrap').hidden = false;
+    ['f-name', 'f-phone', 'f-line', 'f-note'].forEach((id) => { $(id).value = ''; });
+    problem = null;
+    photo = null;
+    $('photo-preview').hidden = true;
+    $('photo-label').textContent = 'اختار صورة';
+    options.querySelectorAll('.fa-option').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  // ---------- المتابعة ----------
+  function rememberNumber(number) {
+    try {
+      const list = JSON.parse(localStorage.getItem('fa-numbers') || '[]');
+      if (!list.includes(number)) list.unshift(number);
+      localStorage.setItem('fa-numbers', JSON.stringify(list.slice(0, 20)));
+    } catch (e) { /* ignore */ }
+  }
+
+  function renderSaved() {
+    let list = [];
+    try { list = JSON.parse(localStorage.getItem('fa-numbers') || '[]'); } catch (e) { list = []; }
+    $('saved-wrap').hidden = list.length === 0;
+    $('saved-list').innerHTML = list.map((n) => `<button type="button" class="fa-item" data-number="${esc(n)}">
+      <span class="fa-item-main"><span class="fa-item-title">بلاغ ${esc(n)}</span>
+      <span class="fa-item-meta">اضغط تشوف حالته</span></span></button>`).join('');
+    $('saved-list').querySelectorAll('[data-number]').forEach((btn) => {
+      btn.addEventListener('click', () => { $('t-number').value = btn.dataset.number; lookup(); });
+    });
+  }
+
+  function ticketCard(ticket) {
+    const rows = [
+      ['نوع العطل', ticket.problemLabel],
+      ['وقت البلاغ', fmtTime(ticket.createdAt)],
+      ['الفني', ticket.technicianName || 'لسه متعينش'],
+    ];
+    return `<div class="fa-card">
+      <div class="fa-card-head">
+        <div><p class="fa-kicker">بلاغ رقم</p><p class="fa-ticketno">${esc(ticket.number)}</p></div>
+        ${chip(ticket.status)}
+      </div>
+      <dl class="fa-facts">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+      ${timeline(ticket.events)}
+    </div>`;
+  }
+
+  async function lookup() {
+    const raw = $('t-number').value.replace(/[^0-9]/g, '');
+    const errEl = $('t-error');
+    const box = $('track-result');
+    errEl.hidden = true;
+    box.innerHTML = '';
+    if (!raw) { errEl.textContent = 'اكتب رقم البلاغ الأول.'; errEl.hidden = false; return; }
+    try {
+      const data = await api(`/api/public/tickets/${raw}`);
+      box.innerHTML = ticketCard(data.ticket);
+    } catch (err) {
+      if (err.status === 404) {
+        errEl.textContent = 'مفيش بلاغ بالرقم ده. اتأكد من الرقم وجرب تاني.';
+      } else if (err.status === 429) {
+        errEl.textContent = 'حاولت كتير في وقت قصير. استنى دقيقة وجرب تاني.';
+      } else {
+        errEl.textContent = 'حصلت مشكلة في الشبكة. جرب تاني.';
+      }
+      errEl.hidden = false;
+    }
+  }
+
+  $('lookup').addEventListener('click', lookup);
+  $('t-number').addEventListener('keydown', (event) => { if (event.key === 'Enter') lookup(); });
+
+  // ---------- فتح من لينك واتساب: ?n=1041#track ----------
+  const params = new URLSearchParams(location.search);
+  if (params.get('n')) {
+    $('t-number').value = params.get('n');
+    showTab('track');
+    lookup();
+  } else {
+    showTab(currentTab());
+  }
+})();

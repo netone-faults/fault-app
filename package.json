@@ -1,0 +1,27 @@
+{
+  "name": "fault-app",
+  "version": "1.0.0",
+  "description": "تطبيق بلاغات الأعطال لمزود إنترنت — سيرفر + واتساب + إشعارات موبايل",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "dev": "node --env-file-if-exists=.env --watch src/server.js",
+    "migrate": "node --env-file-if-exists=.env src/migrate.js",
+    "seed": "node --env-file-if-exists=.env src/seed.js",
+    "test": "bash scripts/test.sh",
+    "vapid": "node scripts/vapid.js",
+    "admin:pass": "node --env-file-if-exists=.env scripts/set-admin-password.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "express": "^4.22.3",
+    "pg": "^8.23.1",
+    "web-push": "^3.6.7"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=20.12"
+  }
+}

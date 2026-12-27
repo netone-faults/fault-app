@@ -1,0 +1,35 @@
+# إعداد جاهز لـ Render: New ← Blueprint ← حط رابط الريبو. كل الإعدادات هنا.
+services:
+  - type: web
+    name: fault-app
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci
+    startCommand: node src/server.js
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 22.24.0
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: WA_GRAPH_VERSION
+        value: v25.0
+      - key: ADMIN_USERNAME
+        value: admin
+      # القيم دي بتتحط من لوحة Render وقت الإنشاء (سرية، مش في الريبو)
+      - key: DATABASE_URL
+        sync: false
+      - key: WA_TOKEN
+        sync: false
+      - key: WA_PHONE_NUMBER_ID
+        sync: false
+      - key: WA_APP_SECRET
+        sync: false
+      - key: WA_VERIFY_TOKEN
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NAME
+        sync: false

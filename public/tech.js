@@ -1,0 +1,217 @@
+'use strict';
+(function () {
+  const FA = window.FA;
+  const { api, esc, fmtTime, PROBLEM, STATUS, chip, timeline, toast } = FA;
+  const $ = (id) => document.getElementById(id);
+
+  const state = { me: null, tickets: [], filter: 'open', detail: null, ring: localStorage.getItem('fa-ring') !== 'off', seen: new Set(), seeded: false, timer: null };
+
+  async function boot() {
+    $('ring-toggle').setAttribute('aria-pressed', String(state.ring));
+    try {
+      const me = await api('/api/auth/me');
+      if (me.user && me.user.role === 'tech') { state.me = me.user; return enterApp(); }
+    } catch (e) { /* ignore */ }
+    $('login-view').hidden = false;
+  }
+
+  $('ring-toggle').addEventListener('click', () => {
+    state.ring = !state.ring;
+    localStorage.setItem('fa-ring', state.ring ? 'on' : 'off');
+    $('ring-toggle').setAttribute('aria-pressed', String(state.ring));
+    if (state.ring) { FA.arm(); FA.play('tech'); } else FA.stop();
+  });
+
+  $('l-submit').addEventListener('click', login);
+  $('l-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
+
+  async function login() {
+    const btn = $('l-submit');
+    $('l-error').hidden = true;
+    btn.disabled = true;
+    try {
+      const res = await api('/api/auth/login', {
+        method: 'POST', body: { role: 'tech', username: $('l-user').value.trim(), password: $('l-pass').value },
+      });
+      state.me = res;
+      await enterApp();
+    } catch (err) {
+      $('l-error').textContent = err.status === 401 ? 'اسم المستخدم أو الباسورد غلط.' : 'حصلت مشكلة. جرب تاني.';
+      $('l-error').hidden = false;
+    } finally { btn.disabled = false; }
+  }
+
+  $('logout').addEventListener('click', async () => {
+    await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    location.reload();
+  });
+
+  async function enterApp() {
+    $('login-view').hidden = true;
+    $('app-view').hidden = false;
+    $('me-name').textContent = state.me.name;
+    FA.registerWorker();
+    navigator.serviceWorker?.addEventListener('message', (event) => {
+      if (event.data && event.data.type === 'fa-push') {
+        if (state.ring) FA.play('tech');
+        loadTickets(true);
+      }
+    });
+    await loadTickets();
+    state.timer = setInterval(() => {
+      if (document.visibilityState === 'visible' && !$('tab-list').hidden) loadTickets(true).catch(() => {});
+    }, 20000);
+    const number = new URLSearchParams(location.search).get('t');
+    if (number) {
+      const t = state.tickets.find((x) => String(x.number) === String(number));
+      if (t) openTicket(t.id);
+    }
+  }
+
+  async function loadTickets(silent) {
+    const data = await api('/api/tech/tickets?status=all');
+    state.tickets = data.tickets;
+    renderList();
+    detectNew(data.tickets);
+  }
+
+  function detectNew(tickets) {
+    if (!state.seeded) { tickets.forEach((t) => state.seen.add(t.number)); state.seeded = true; return; }
+    const fresh = tickets.filter((t) => !state.seen.has(t.number) && t.status !== 'fixed');
+    tickets.forEach((t) => state.seen.add(t.number));
+    if (fresh.length && state.ring) FA.play('tech');
+  }
+
+  function renderList() {
+    const open = state.tickets.filter((t) => t.status !== 'fixed');
+    const done = state.tickets.filter((t) => t.status === 'fixed');
+    const list = state.filter === 'done' ? done : open;
+    $('list-title').textContent = state.filter === 'done' ? 'خلصتها' : 'شغال عليها';
+    document.querySelectorAll('.fa-nav [data-tab]').forEach((btn) => {
+      if (btn.dataset.tab === state.filter) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+    const box = $('ticket-list');
+    if (!list.length) {
+      box.innerHTML = `<p class="fa-empty">${state.filter === 'done' ? 'لسه مفيش بلاغات مقفولة.' : 'مفيش بلاغات مفتوحة دلوقتي.'}</p>`;
+      return;
+    }
+    box.innerHTML = `<div class="fa-list">${list.map((t) => `
+      <button type="button" class="fa-item" data-id="${t.id}">
+        <span class="fa-item-main">
+          <span class="fa-item-title">بلاغ ${esc(t.number)} · ${esc(t.name)}</span>
+          <span class="fa-item-meta">${esc(t.problemLabel)} · ${esc(fmtTime(t.createdAt))}</span>
+        </span>
+        ${chip(t.status)}
+      </button>`).join('')}</div>`;
+    box.querySelectorAll('[data-id]').forEach((btn) => btn.addEventListener('click', () => openTicket(Number(btn.dataset.id))));
+  }
+
+  document.querySelectorAll('.fa-nav [data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => { state.filter = btn.dataset.tab; renderList(); });
+  });
+  $('refresh').addEventListener('click', () => loadTickets().catch(() => toast('التحديث ماجاش.')));
+  $('back-to-list').addEventListener('click', () => {
+    $('tab-ticket').hidden = true;
+    $('tab-list').hidden = false;
+    loadTickets(true).catch(() => {});
+  });
+
+  async function openTicket(id) {
+    try {
+      const data = await api(`/api/tech/tickets/${id}`);
+      state.detail = data.ticket;
+      $('tab-list').hidden = true;
+      $('tab-ticket').hidden = false;
+      renderDetail(data.ticket);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (e) { toast('مش قادر أفتح البلاغ.'); }
+  }
+
+  function renderDetail(ticket) {
+    const statusButtons = [['working', 'بدأت الشغل'], ['fixed', 'قفلت العطل']].map(([key, label]) =>
+      `<button type="button" class="fa-statusbtn" data-status="${key}" aria-pressed="${ticket.status === key}" ${ticket.status === key ? 'disabled' : ''}>${esc(label)}</button>`
+    ).join('');
+
+    $('ticket-detail').innerHTML = `
+      <div class="fa-card">
+        <div class="fa-card-head">
+          <div>
+            <p class="fa-kicker">بلاغ رقم</p>
+            <p class="fa-ticketno">${esc(ticket.number)}</p>
+            <p class="fa-card-sub">${esc(ticket.name)} · ${esc(fmtTime(ticket.createdAt))}</p>
+          </div>
+          ${chip(ticket.status)}
+        </div>
+        <dl class="fa-facts">
+          <div><dt>الموبايل</dt><dd><a href="tel:+${esc(ticket.phone)}">+${esc(ticket.phone)}</a></dd></div>
+          <div><dt>رقم الخط أو الاشتراك</dt><dd>${esc(ticket.line || '—')}</dd></div>
+          <div><dt>نوع العطل</dt><dd>${esc(ticket.problemLabel)}</dd></div>
+          <div><dt>وقت البلاغ</dt><dd>${esc(fmtTime(ticket.createdAt))}</dd></div>
+        </dl>
+        ${ticket.note ? `<p class="fa-quote">${esc(ticket.note)}</p>` : ''}
+        <div class="fa-row">
+          <a class="fa-btn fa-btn-sm" href="tel:+${esc(ticket.phone)}">اتصل بالعميل</a>
+          <a class="fa-btn fa-btn-sm" href="${FA.waLink(ticket.phone)}" target="_blank" rel="noopener">واتساب</a>
+        </div>
+      </div>
+
+      <div class="fa-card">
+        <p class="fa-label">الشغل</p>
+        <div class="fa-statusbar" id="d-status">${statusButtons}</div>
+
+        <p class="fa-label">ملاحظة (بتظهر للعميل في صفحة المتابعة)</p>
+        <textarea class="fa-input" id="d-note" rows="2" placeholder="مثال: اتغير الراوتر، أو محتاج كابل جديد"></textarea>
+        <div class="fa-row">
+          <button type="button" class="fa-btn fa-btn-sm" id="d-note-add">ضيف الملاحظة</button>
+        </div>
+
+        <p class="fa-label">تسجيل صوتي</p>
+        <div id="d-rec"></div>
+      </div>
+
+      <div class="fa-card">
+        <p class="fa-label">سجل البلاغ</p>
+        ${timeline(ticket.events, { audio: true })}
+      </div>`;
+
+    $('d-status').querySelectorAll('[data-status]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const status = btn.dataset.status;
+        if (status === 'fixed' && !window.confirm('أكيد قفلت العطل؟')) return;
+        try {
+          const data = await api(`/api/tech/tickets/${ticket.id}/status`, { method: 'POST', body: { status } });
+          state.detail = data.ticket;
+          renderDetail(data.ticket);
+          toast(status === 'fixed' ? 'البلاغ اتقفل. العميل هيتبلغ لو الواتساب متظبط.' : 'تمام، الحالة بقت جاري العمل.');
+        } catch (e) { toast('مش قادر أغيّر الحالة.'); }
+      });
+    });
+
+    $('d-note-add').addEventListener('click', async () => {
+      const body = $('d-note').value.trim();
+      if (!body) { toast('اكتب الملاحظة الأول.'); return; }
+      try {
+        const data = await api(`/api/tech/tickets/${ticket.id}/note`, { method: 'POST', body: { body } });
+        state.detail = data.ticket;
+        renderDetail(data.ticket);
+        toast('الملاحظة اتسجلت.');
+      } catch (e) { toast('الملاحظة ماحفظتش.'); }
+    });
+
+    FA.createRecorder($('d-rec'), {
+      label: 'سجّل ملاحظة صوتية',
+      onUpload: async (blob, durationMs) => {
+        const data = await api(`/api/tech/tickets/${ticket.id}/audio`, {
+          method: 'POST', raw: blob, contentType: blob.type || 'audio/webm',
+          headers: { 'x-duration-ms': String(durationMs || 0) },
+        });
+        state.detail = data.ticket;
+        renderDetail(data.ticket);
+        toast('التسجيل اتحفظ.');
+      },
+    });
+  }
+
+  boot();
+})();

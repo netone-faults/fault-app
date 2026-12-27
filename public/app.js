@@ -1,0 +1,387 @@
+'use strict';
+/* أدوات مشتركة للصفحات التلاتة: نداءات الـ API، تنسيق الوقت، الأصوات، إشعارات الموبايل. */
+window.FA = (function () {
+  const PROBLEM = {
+    outage: { label: 'انقطاع كامل', hint: 'النت واقف خالص' },
+    slow: { label: 'بطء في السرعة', hint: 'شغال بس بطيء' },
+    router: { label: 'مشكلة في الراوتر', hint: 'بيفصل أو لمباته غريبة' },
+    other: { label: 'حاجة تانية', hint: 'مش من دول' },
+  };
+  const PROBLEM_ORDER = ['outage', 'slow', 'router', 'other'];
+  const STATUS = {
+    new: { label: 'جديد' },
+    dispatched: { label: 'تم الإرسال للفني' },
+    working: { label: 'جاري العمل' },
+    fixed: { label: 'تم الإصلاح' },
+  };
+  const STATUS_ORDER = ['new', 'dispatched', 'working', 'fixed'];
+
+  function esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function fmtTime(value) {
+    if (!value) return '';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    try {
+      return new Intl.DateTimeFormat('ar-EG-u-nu-latn', {
+        timeZone: 'Africa/Cairo', day: 'numeric', month: 'long',
+        hour: 'numeric', minute: '2-digit', hour12: true,
+      }).format(d);
+    } catch (e) {
+      return d.toLocaleString();
+    }
+  }
+
+  function timeAgo(value) {
+    const diff = Date.now() - new Date(value).getTime();
+    const mins = Math.round(diff / 60000);
+    if (mins < 1) return 'دلوقتي';
+    if (mins < 60) return `من ${mins} دقيقة`;
+    const hours = Math.round(mins / 60);
+    if (hours < 24) return `من ${hours} ساعة`;
+    const days = Math.round(hours / 24);
+    return `من ${days} يوم`;
+  }
+
+  async function api(path, options = {}) {
+    const opts = { method: options.method || 'GET', headers: {}, credentials: 'same-origin' };
+    if (options.raw !== undefined) {
+      opts.body = options.raw;
+      opts.headers['Content-Type'] = options.contentType || 'application/octet-stream';
+      Object.assign(opts.headers, options.headers || {});
+    } else if (options.body !== undefined) {
+      opts.body = JSON.stringify(options.body);
+      opts.headers['Content-Type'] = 'application/json';
+    }
+    const res = await fetch(path, opts);
+    let data = null;
+    const text = await res.text();
+    if (text) { try { data = JSON.parse(text); } catch (e) { data = { raw: text }; } }
+    if (!res.ok) {
+      const err = new Error((data && (data.error || data.message)) || `HTTP ${res.status}`);
+      err.status = res.status;
+      err.data = data;
+      throw err;
+    }
+    return data || {};
+  }
+
+  let toastTimer = null;
+  function toast(message) {
+    let el = document.querySelector('.fa-toast');
+    if (!el) { el = document.createElement('div'); el.className = 'fa-toast'; document.body.appendChild(el); }
+    el.textContent = message;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 3200);
+  }
+
+  // ================= أصوات التنبيه =================
+  let ctx = null;
+  let stopCurrent = null;
+
+  function audioCtx() {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return null;
+    if (!ctx) ctx = new Ctor();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    return ctx;
+  }
+
+  function arm() {
+    const c = audioCtx();
+    if (!c) return false;
+    try {
+      const b = c.createBuffer(1, 1, 22050);
+      const src = c.createBufferSource();
+      src.buffer = b;
+      src.connect(c.destination);
+      src.start(0);
+    } catch (e) { /* ignore */ }
+    return true;
+  }
+
+  function stop() {
+    if (!stopCurrent) return;
+    try { stopCurrent(); } catch (e) { /* ignore */ }
+    stopCurrent = null;
+  }
+
+  function beep(c, { at, freq, dur, type = 'sine', gain = 0.25, endFreq = null }) {
+    const osc = c.createOscillator();
+    const g = c.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, at);
+    if (endFreq) osc.frequency.linearRampToValueAtTime(endFreq, at + dur);
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.linearRampToValueAtTime(gain, at + 0.02);
+    g.gain.setValueAtTime(gain, at + Math.max(0.05, dur - 0.05));
+    g.gain.linearRampToValueAtTime(0.0001, at + dur);
+    osc.connect(g).connect(c.destination);
+    osc.start(at);
+    osc.stop(at + dur + 0.05);
+    return osc;
+  }
+
+  function play(name) {
+    const c = audioCtx();
+    if (!c) return false;
+    stop();
+    const now = c.currentTime + 0.05;
+    const nodes = [];
+    try {
+      if (name === 'alarm') {
+        // صفارة صاعدة طويلة (زي النسخة التجريبية)
+        const gain = c.createGain();
+        const filter = c.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 2800;
+        gain.gain.setValueAtTime(0.0001, now);
+        filter.connect(gain).connect(c.destination);
+        const high = c.createOscillator(); high.type = 'sawtooth';
+        const low = c.createOscillator(); low.type = 'square';
+        const hg = c.createGain(); hg.gain.value = 1;
+        const lg = c.createGain(); lg.gain.value = 0.45;
+        high.connect(hg).connect(filter);
+        low.connect(lg).connect(filter);
+        const cycle = 0.62;
+        const cycles = Math.ceil(12 / cycle);
+        for (let i = 0; i < cycles; i += 1) {
+          const t = now + i * cycle;
+          high.frequency.setValueAtTime(520, t);
+          high.frequency.linearRampToValueAtTime(1180, t + 0.42);
+          low.frequency.setValueAtTime(260, t);
+          low.frequency.linearRampToValueAtTime(590, t + 0.42);
+          gain.gain.setValueAtTime(0.0001, t);
+          gain.gain.linearRampToValueAtTime(0.5, t + 0.04);
+          gain.gain.setValueAtTime(0.5, t + 0.44);
+          gain.gain.linearRampToValueAtTime(0.0001, t + 0.52);
+        }
+        high.start(now); low.start(now);
+        high.stop(now + 12.2); low.stop(now + 12.2);
+        nodes.push(high, low);
+        stopCurrent = () => {
+          try {
+            const t = c.currentTime;
+            gain.gain.cancelScheduledValues(t);
+            gain.gain.setValueAtTime(gain.gain.value, t);
+            gain.gain.linearRampToValueAtTime(0.0001, t + 0.08);
+            high.stop(t + 0.12); low.stop(t + 0.12);
+          } catch (e) { /* ignore */ }
+        };
+        return true;
+      }
+      if (name === 'siren') {
+        for (let i = 0; i < 12; i += 1) {
+          nodes.push(beep(c, { at: now + i * 0.42, freq: i % 2 ? 1046 : 740, dur: 0.34, type: 'square', gain: 0.16 }));
+        }
+      } else if (name === 'beeps') {
+        for (let i = 0; i < 3; i += 1) {
+          nodes.push(beep(c, { at: now + i * 0.32, freq: 880, dur: 0.18, type: 'square', gain: 0.18 }));
+        }
+      } else if (name === 'tech') {
+        nodes.push(beep(c, { at: now, freq: 660, dur: 0.16, type: 'sine', gain: 0.25 }));
+        nodes.push(beep(c, { at: now + 0.18, freq: 880, dur: 0.2, type: 'sine', gain: 0.25 }));
+      } else if (name === 'ping') {
+        nodes.push(beep(c, { at: now, freq: 1200, dur: 0.12, type: 'sine', gain: 0.22 }));
+      } else if (name === 'pulse') {
+        for (let i = 0; i < 6; i += 1) {
+          nodes.push(beep(c, { at: now + i * 0.16, freq: 520, dur: 0.08, type: 'triangle', gain: 0.2 }));
+        }
+      } else if (name === 'chime') {
+        nodes.push(beep(c, { at: now, freq: 880, dur: 0.3, type: 'sine', gain: 0.22 }));
+        nodes.push(beep(c, { at: now + 0.26, freq: 660, dur: 0.34, type: 'sine', gain: 0.22 }));
+      } else if (name === 'ding') {
+        nodes.push(beep(c, { at: now, freq: 1046, dur: 0.45, type: 'sine', gain: 0.2 }));
+      } else if (name === 'soft') {
+        nodes.push(beep(c, { at: now, freq: 523, dur: 0.32, type: 'sine', gain: 0.15 }));
+        nodes.push(beep(c, { at: now + 0.3, freq: 784, dur: 0.36, type: 'sine', gain: 0.15 }));
+      } else {
+        nodes.push(beep(c, { at: now, freq: 880, dur: 0.2, type: 'sine', gain: 0.2 }));
+      }
+      stopCurrent = () => {
+        nodes.forEach((n) => { try { n.stop(); } catch (e) { /* ignore */ } });
+      };
+      setTimeout(() => { stopCurrent = null; }, 13000);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // ================= تسجيل صوتي =================
+  function createRecorder(container, { onUpload, label = 'سجّل صوت' } = {}) {
+    container.innerHTML = `<div class="fa-rec">
+      <button type="button" class="fa-btn fa-btn-sm" data-rec-start>${esc(label)}</button>
+      <button type="button" class="fa-btn fa-btn-sm" data-variant="danger" data-rec-stop hidden>وقّف التسجيل</button>
+      <span class="fa-rec-dot" data-rec-dot hidden></span>
+      <span class="fa-hint" data-rec-time></span>
+      <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" data-rec-send hidden>ابعت التسجيل</button>
+      <button type="button" class="fa-btn fa-btn-sm" data-variant="ghost" data-rec-cancel hidden>امسح</button>
+    </div>`;
+    const startBtn = container.querySelector('[data-rec-start]');
+    const stopBtn = container.querySelector('[data-rec-stop]');
+    const sendBtn = container.querySelector('[data-rec-send]');
+    const cancelBtn = container.querySelector('[data-rec-cancel]');
+    const dot = container.querySelector('[data-rec-dot]');
+    const timeEl = container.querySelector('[data-rec-time]');
+    let recorder = null;
+    let chunks = [];
+    let startedAt = 0;
+    let blob = null;
+    let durationMs = 0;
+    let ticker = null;
+
+    function reset() {
+      blob = null; chunks = []; durationMs = 0;
+      sendBtn.hidden = true; cancelBtn.hidden = true; stopBtn.hidden = true; startBtn.hidden = false;
+      dot.hidden = true; timeEl.textContent = '';
+      clearInterval(ticker);
+    }
+
+    startBtn.addEventListener('click', async () => {
+      if (!navigator.mediaDevices || !window.MediaRecorder) {
+        toast('المتصفح ده مش بيدعم التسجيل الصوتي. تقدر تكتب ملاحظة بدل التسجيل.');
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus'
+          : MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '';
+        recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+        chunks = [];
+        recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+        recorder.onstop = () => {
+          stream.getTracks().forEach((t) => t.stop());
+          blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          durationMs = Date.now() - startedAt;
+          stopBtn.hidden = true; dot.hidden = true; startBtn.hidden = true;
+          sendBtn.hidden = false; cancelBtn.hidden = false;
+          timeEl.textContent = `جاهز للإرسال (${Math.round(durationMs / 1000)} ثانية)`;
+          clearInterval(ticker);
+        };
+        recorder.start();
+        startedAt = Date.now();
+        startBtn.hidden = true; stopBtn.hidden = false; dot.hidden = false;
+        ticker = setInterval(() => {
+          const secs = Math.round((Date.now() - startedAt) / 1000);
+          timeEl.textContent = `بنسجل… ${secs} ثانية`;
+        }, 500);
+      } catch (err) {
+        toast('مش قادر أشغّل المايك. اسمح بالمايك من إعدادات المتصفح وجرب تاني.');
+      }
+    });
+
+    stopBtn.addEventListener('click', () => { if (recorder && recorder.state === 'recording') recorder.stop(); });
+    cancelBtn.addEventListener('click', reset);
+    sendBtn.addEventListener('click', async () => {
+      if (!blob) return;
+      sendBtn.disabled = true;
+      sendBtn.textContent = 'بيبعت…';
+      try {
+        await onUpload(blob, durationMs);
+        reset();
+      } catch (err) {
+        toast('التسجيل مابعتش. جرب تاني.');
+      } finally {
+        sendBtn.disabled = false;
+        sendBtn.textContent = 'ابعت التسجيل';
+      }
+    });
+    return { reset };
+  }
+
+  // ================= إشعارات الموبايل (Web Push) =================
+  function pushSupported() {
+    return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  }
+
+  function isIos() {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+
+  function standalone() {
+    return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  }
+
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = window.atob(base64);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  async function registerWorker() {
+    if (!('serviceWorker' in navigator)) return null;
+    try { return await navigator.serviceWorker.register('/sw.js'); } catch (e) { return null; }
+  }
+
+  async function pushStatus() {
+    if (!pushSupported()) return { state: 'unsupported' };
+    const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    return { state: sub ? 'on' : (Notification.permission === 'denied' ? 'blocked' : 'off'), subscription: sub };
+  }
+
+  async function enablePush() {
+    if (!pushSupported()) throw new Error('push_unsupported');
+    const { key } = await api('/api/push/key');
+    if (!key) throw new Error('push_not_configured');
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') throw new Error('permission_denied');
+    await registerWorker();
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(key) });
+    }
+    await api('/api/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
+    return sub;
+  }
+
+  async function disablePush() {
+    const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    if (sub) {
+      await api('/api/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {});
+      await sub.unsubscribe().catch(() => {});
+    }
+  }
+
+  // ================= مكوّنات صغيرة =================
+  function chip(status) {
+    return `<span class="fa-chip fa-chip-${esc(status)}">${esc((STATUS[status] || {}).label || status)}</span>`;
+  }
+
+  function timeline(events, { audio = false } = {}) {
+    if (!events || !events.length) return '';
+    return `<ul class="fa-timeline">${events.map((e) => {
+      const label = e.statusLabel || (e.type === 'note' ? 'ملاحظة' : e.type === 'audio' ? 'تسجيل صوتي' : e.type === 'whatsapp' ? 'رسالة واتساب' : e.type === 'assign' ? 'إرسال لفني' : e.type === 'photo' ? 'صورة' : 'تحديث');
+      const who = e.actorName ? ` · ${esc(e.actorName)}` : '';
+      const body = e.body && e.body !== label ? `<span class="fa-tl-body">${esc(e.body)}</span>` : '';
+      const player = audio && e.attachment && e.attachment.kind === 'audio'
+        ? `<audio class="fa-player" controls preload="none" src="/api/audio/${e.attachment.id}"></audio>` : '';
+      return `<li class="fa-tl-item"><span class="fa-tl-status">${esc(label)}</span>
+        <span class="fa-tl-time">${esc(fmtTime(e.at))}${who}</span>${body}${player}</li>`;
+    }).join('')}</ul>`;
+  }
+
+  function waLink(phone) {
+    const digits = String(phone || '').replace(/[^0-9]/g, '');
+    return `https://wa.me/${digits}`;
+  }
+
+  return {
+    PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER,
+    esc, fmtTime, timeAgo, api, toast,
+    arm, play, stop, createRecorder,
+    pushSupported, pushStatus, enablePush, disablePush, registerWorker, isIos, standalone,
+    chip, timeline, waLink,
+  };
+})();

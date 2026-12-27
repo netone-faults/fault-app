@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>لوحة الإدارة — بلاغات النت</title>
+<meta name="theme-color" content="#16161a">
+<link rel="manifest" href="/admin.webmanifest">
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="بلاغات النت">
+</head>
+<body>
+
+<!-- ================= تسجيل الدخول ================= -->
+<div id="login-view" class="fa-shell fa-login" hidden>
+  <div class="fa-card">
+    <h1>لوحة الإدارة</h1>
+    <p class="fa-hint">ادخل بحساب الإدارة عشان تشوف البلاغات وتوزّعها على الفنيين.</p>
+    <div class="fa-field">
+      <label class="fa-label" for="l-user">اسم المستخدم</label>
+      <input id="l-user" class="fa-input is-ltr" autocomplete="username" placeholder="admin">
+    </div>
+    <div class="fa-field">
+      <label class="fa-label" for="l-pass">الباسورد</label>
+      <input id="l-pass" class="fa-input is-ltr" type="password" autocomplete="current-password">
+    </div>
+    <p class="fa-error" id="l-error" hidden></p>
+    <div class="fa-stack">
+      <button class="fa-btn" data-variant="primary" id="l-submit">دخول</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= التطبيق ================= -->
+<div id="app-view" hidden>
+  <header class="fa-top">
+    <div class="fa-top-in">
+      <div class="fa-brand">
+        <div>
+          <h1 id="biz-name">لوحة الإدارة</h1>
+          <p id="whoami"></p>
+        </div>
+        <div class="fa-brand-side">
+          <span class="fa-toggle-label">صوت</span>
+          <button class="fa-switch" id="ring-toggle" aria-pressed="true" title="تنبيه الصوت">
+            <span class="fa-switch-knob"></span>
+          </button>
+          <button class="fa-btn fa-btn-sm" data-variant="ghost" id="logout">خروج</button>
+        </div>
+      </div>
+      <nav class="fa-nav" aria-label="أقسام اللوحة">
+        <button data-tab="tickets" aria-current="page">البلاغات</button>
+        <button data-tab="inbox">رسايل تانية <span class="fa-chip fa-chip-new" id="inbox-badge" hidden>0</span></button>
+        <button data-tab="team">الفريق</button>
+        <button data-tab="settings">الإعدادات</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="fa-shell">
+    <!-- البلاغات -->
+    <section id="tab-tickets">
+      <div class="fa-banner" id="new-banner" hidden>
+        <div class="fa-alert-body">
+          <p class="fa-banner-title" id="new-banner-title">وصل بلاغ جديد</p>
+          <p class="fa-banner-text">اضغط عشان تفتحه وتوزّعه على فني.</p>
+        </div>
+        <div class="fa-row">
+          <button class="fa-btn fa-btn-sm" id="new-banner-open">افتح</button>
+          <button class="fa-btn fa-btn-sm" data-variant="ghost" id="new-banner-stop">إسكات</button>
+        </div>
+      </div>
+
+      <div class="fa-section">
+        <h2>ملخص</h2>
+        <div class="fa-stats" id="stats"></div>
+      </div>
+
+      <div class="fa-section">
+        <div class="fa-section-head">
+          <h2>البلاغات</h2>
+          <button class="fa-btn fa-btn-sm" data-variant="ghost" id="refresh">تحديث</button>
+        </div>
+        <div class="fa-filters" id="filters"></div>
+        <div id="ticket-list"></div>
+      </div>
+    </section>
+
+    <!-- تفاصيل بلاغ -->
+    <section id="tab-ticket" hidden>
+      <div class="fa-section">
+        <button class="fa-btn fa-btn-sm" data-variant="ghost" id="back-to-list">→ رجوع للبلاغات</button>
+        <div id="ticket-detail"></div>
+      </div>
+    </section>
+
+    <!-- رسايل تانية -->
+    <section id="tab-inbox" hidden>
+      <div class="fa-section">
+        <h2>رسايل تانية</h2>
+        <p class="lead">رسايل واتساب مش أعطال (سلام، سؤال، أي حاجة). تقدر ترد عليها من هنا، أو تحوّل أي رسالة لبلاغ بضغطة.</p>
+        <div id="inbox-list"></div>
+      </div>
+    </section>
+
+    <section id="tab-thread" hidden>
+      <div class="fa-section">
+        <button class="fa-btn fa-btn-sm" data-variant="ghost" id="back-to-inbox">→ رجوع للرسايل</button>
+        <div id="thread-head"></div>
+        <div id="thread-body"></div>
+        <div class="fa-card" id="thread-reply-box">
+          <p class="fa-label">رد على الواتساب</p>
+          <textarea class="fa-input" id="reply-text" rows="2" placeholder="اكتب ردك…"></textarea>
+          <div class="fa-row">
+            <button class="fa-btn fa-btn-sm" data-variant="primary" id="reply-send">ابعت الرد</button>
+            <span class="fa-hint" id="reply-hint"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- الفريق -->
+    <section id="tab-team" hidden>
+      <div class="fa-section">
+        <h2>الفريق</h2>
+        <p class="lead">كل فني بياخد حساب بنفسه، وبيشوف البلاغات اللي اتبعتت له بس.</p>
+        <div id="team-list"></div>
+      </div>
+      <div class="fa-section">
+        <h2>ضيف فني</h2>
+        <div class="fa-field">
+          <label class="fa-label" for="n-name">الاسم</label>
+          <input class="fa-input" id="n-name" placeholder="مثال: محمود عبد الله">
+        </div>
+        <div class="fa-field">
+          <label class="fa-label" for="n-phone">رقم الموبايل</label>
+          <input class="fa-input is-ltr" id="n-phone" type="tel" inputmode="tel" placeholder="01xxxxxxxxx">
+        </div>
+        <div class="fa-field">
+          <label class="fa-label" for="n-user">اسم المستخدم</label>
+          <input class="fa-input is-ltr" id="n-user" placeholder="mahmoud">
+        </div>
+        <div class="fa-field">
+          <label class="fa-label" for="n-pass">الباسورد</label>
+          <input class="fa-input is-ltr" id="n-pass" type="text" placeholder="6 حروف على الأقل">
+        </div>
+        <p class="fa-error" id="n-error" hidden></p>
+        <div class="fa-stack">
+          <button class="fa-btn" data-variant="primary" id="add-tech">ضيف الفني</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- الإعدادات -->
+    <section id="tab-settings" hidden>
+      <div class="fa-section">
+        <h2>تنبيهات الموبايل</h2>
+        <p class="lead">عشان الموبايل يرن وانت مش فاتح الصفحة، أو الشاشة مقفولة.</p>
+        <div class="fa-card">
+          <div class="fa-row">
+            <button class="fa-btn fa-btn-sm" data-variant="primary" id="push-enable">شغّل إشعارات الموبايل</button>
+            <button class="fa-btn fa-btn-sm" data-variant="ghost" id="push-disable">قفل الإشعارات</button>
+            <button class="fa-btn fa-btn-sm" data-variant="ghost" id="push-test">جرّب إشعار</button>
+          </div>
+          <p class="fa-hint" id="push-state">بنجهّز…</p>
+          <p class="fa-hint" id="push-hint" hidden></p>
+        </div>
+      </div>
+
+      <div class="fa-section">
+        <h2>أصوات التنبيه</h2>
+        <p class="lead">النغمة دي بتشتغل والتطبيق مفتوح. لما الشاشة مقفولة، الإشعار بيوصل بصوت النظام.</p>
+        <div id="sound-rows"></div>
+      </div>
+
+      <div class="fa-section">
+        <h2>بيانات الشغل</h2>
+        <div class="fa-field">
+          <label class="fa-label" for="s-biz">اسم الشغل (بيظهر في اللوحة)</label>
+          <input class="fa-input" id="s-biz" placeholder="بلاغات النت">
+        </div>
+        <div class="fa-field">
+          <label class="fa-label" for="s-phone">رقم الواتساب الرسمي</label>
+          <input class="fa-input is-ltr" id="s-phone" type="tel" inputmode="tel" placeholder="01040003383">
+        </div>
+        <div class="fa-stack">
+          <button class="fa-btn" data-variant="primary" id="save-settings">حفظ</button>
+        </div>
+        <p class="fa-hint" id="wa-state"></p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script src="/app.js"></script>
+<script src="/admin.js"></script>
+</body>
+</html>

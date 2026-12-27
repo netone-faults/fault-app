@@ -1,0 +1,153 @@
+'use strict';
+// Web Push: إشعار بيوصل على الموبايل حتى لو الشاشة مقفولة أو الصفحة مقفولة.
+//
+// مهم للاستضافة المجانية: مفيش polling دوري على قاعدة البيانات. الإرسال بيبدأ
+// لما يحصل حدث (بلاغ جديد، رد، تغيير حالة، إشعار تجريبي)، ومع أول تشغيل للسيرفر
+// بنحاول نبعت أي إشعار لسه مستني. كده قاعدة البيانات بتنام وهي مش شغالة.
+const webpush = require('web-push');
+const db = require('./db');
+
+let configured = false;
+let vapid = null;
+let debounceTimer = null;
+let retryCount = 0;
+
+// مفاتيح VAPID: من البيئة لو موجودة، وإلا بنولدها أول مرة ونحفظها في قاعدة البيانات.
+async function loadOrCreateKeys() {
+  const row = await db.one(`select value from settings where key = 'app'`);
+  const current = (row && row.value) || {};
+  if (current.vapid && current.vapid.publicKey && current.vapid.privateKey) return current.vapid;
+  const generated = webpush.generateVAPIDKeys();
+  const next = { ...current, vapid: generated };
+  await db.q(
+    `insert into settings (key, value) values ('app', $1::jsonb)
+     on conflict (key) do update set value = excluded.value, updated_at = now()`,
+    [JSON.stringify(next)]
+  );
+  console.log('[push] generated VAPID keys and saved them in the database');
+  return generated;
+}
+
+async function init() {
+  if (configured) return true;
+  const pub = process.env.VAPID_PUBLIC_KEY;
+  const priv = process.env.VAPID_PRIVATE_KEY;
+  try {
+    if (pub && priv) {
+      vapid = { publicKey: pub, privateKey: priv };
+    } else {
+      vapid = await loadOrCreateKeys();
+    }
+    webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:admin@example.com', vapid.publicKey, vapid.privateKey);
+    configured = true;
+  } catch (err) {
+    console.error('[push] VAPID setup failed:', err.message);
+    configured = false;
+  }
+  return configured;
+}
+
+function isConfigured() {
+  return configured;
+}
+
+function publicKey() {
+  return (vapid && vapid.publicKey) || process.env.VAPID_PUBLIC_KEY || null;
+}
+
+async function dispatchPending({ limit = 50 } = {}) {
+  if (!configured && !(await init())) return { sent: 0, skipped: 'not_configured' };
+  const pending = await db.many(
+    `select * from notifications where sent_at is null order by id asc limit $1`, [limit]
+  );
+  let sent = 0;
+  for (const note of pending) {
+    const subs = await db.many(
+      `select * from push_subscriptions
+        where role = $1 and ($2::bigint is null or subject_id = $2)`,
+      [note.target_role, note.target_id]
+    );
+    let delivered = 0;
+    let lastError = null;
+    const payload = JSON.stringify({
+      title: note.title,
+      body: note.body || '',
+      url: note.url || '/',
+      kind: note.kind,
+      ticketId: note.ticket_id,
+      sound: note.sound || null,
+      tag: note.ticket_id ? `ticket-${note.ticket_id}` : note.kind,
+    });
+    for (const sub of subs) {
+      try {
+        await webpush.sendNotification(
+          { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+          payload,
+          { TTL: 3600, urgency: 'high' }
+        );
+        delivered += 1;
+        sent += 1;
+        await db.q('update push_subscriptions set last_ok_at = now(), last_error = null where id = $1', [sub.id]);
+      } catch (err) {
+        lastError = `${err.statusCode || ''} ${err.message}`.trim();
+        if (err.statusCode === 404 || err.statusCode === 410) {
+          await db.q('delete from push_subscriptions where id = $1', [sub.id]);
+        } else {
+          await db.q('update push_subscriptions set last_error = $2 where id = $1', [sub.id, lastError]);
+        }
+      }
+    }
+    await db.q(
+      `update notifications set sent_count = $2, last_error = $3, sent_at = now() where id = $1`,
+      [note.id, delivered, delivered === 0 ? (lastError || 'no_subscribers') : null]
+    );
+  }
+  return { sent, checked: pending.length };
+}
+
+// بيتنادى بعد أي حدث بيغيّر حاجة. مجمّع (debounce) عشان الطلبات المتتالية متعملش شغل زيادة.
+function notifyPending({ delayMs = 400, limit = 50 } = {}) {
+  if (debounceTimer) return;
+  debounceTimer = setTimeout(async () => {
+    debounceTimer = null;
+    try {
+      const result = await dispatchPending({ limit });
+      const more = result.checked >= limit;
+      if (more && retryCount < 5) {
+        retryCount += 1;
+        notifyPending({ delayMs: 2000 * retryCount, limit });
+        return;
+      }
+      retryCount = 0;
+    } catch (err) {
+      console.error('[push] dispatch failed', err.message);
+      if (retryCount < 3) {
+        retryCount += 1;
+        notifyPending({ delayMs: 5000 * retryCount, limit });
+        return;
+      }
+      retryCount = 0;
+    }
+  }, delayMs);
+  debounceTimer.unref?.();
+}
+
+// أول ما السيرفر يقوم: نبعت اللي فات. ده كمان بيغطي أي إشعار اتأخر والسيرفر كان نايم.
+function startCatchup(delayMs = 1500) {
+  notifyPending({ delayMs });
+}
+
+// توافق مع الكود القديم: interval اختياري، والافتراضي إنه مقفول.
+function startDispatcher(intervalMs = Number(process.env.PUSH_SWEEP_MS || 0)) {
+  if (!intervalMs || intervalMs <= 0) return null;
+  return setInterval(() => { notifyPending({ delayMs: 0 }); }, intervalMs).unref?.();
+}
+
+function stopDispatcher() {
+  if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+}
+
+module.exports = {
+  init, configure: init, isConfigured, publicKey,
+  dispatchPending, notifyPending, startCatchup, startDispatcher, stopDispatcher,
+};

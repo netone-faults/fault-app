@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>بلّغ عن عطل النت وتابعه</title>
+<meta name="theme-color" content="#16161a">
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+</head>
+<body>
+<header class="fa-top">
+  <div class="fa-top-in">
+    <div class="fa-brand">
+      <div>
+        <h1>بلّغ عن عطل النت وتابعه</h1>
+        <p>من أول ما تبلّغ لحد ما الفني يخلّص.</p>
+      </div>
+    </div>
+    <nav class="fa-nav" aria-label="صفحات التطبيق">
+      <a href="#report" data-tab="report" aria-current="page">بلّغ عن عطل</a>
+      <a href="#track" data-tab="track">تابع بلاغك</a>
+    </nav>
+  </div>
+</header>
+
+<main class="fa-shell">
+  <!-- ================= الإبلاغ ================= -->
+  <section id="view-report">
+    <div id="report-form-wrap">
+      <div class="fa-section">
+        <h2>بلاغ جديد</h2>
+        <p class="lead">املا البيانات، وهتاخد رقم بلاغ على طول.</p>
+
+        <div class="fa-field">
+          <label class="fa-label" for="f-name">الاسم</label>
+          <input id="f-name" class="fa-input" autocomplete="name" placeholder="اسمك">
+          <p class="fa-error" id="e-name" hidden></p>
+        </div>
+
+        <div class="fa-field">
+          <label class="fa-label" for="f-phone">رقم الموبايل</label>
+          <input id="f-phone" class="fa-input is-ltr" type="tel" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx">
+          <p class="fa-error" id="e-phone" hidden></p>
+        </div>
+
+        <div class="fa-field">
+          <label class="fa-label" for="f-line">رقم الخط أو الاشتراك</label>
+          <input id="f-line" class="fa-input is-ltr" type="tel" inputmode="numeric" placeholder="2345678">
+          <p class="fa-error" id="e-line" hidden></p>
+        </div>
+
+        <div class="fa-field">
+          <p class="fa-label">نوع العطل</p>
+          <div class="fa-options" id="f-problem" role="group" aria-label="نوع العطل"></div>
+          <p class="fa-error" id="e-problem" hidden></p>
+        </div>
+
+        <div class="fa-field">
+          <label class="fa-label" for="f-note">ملاحظات (اختياري)</label>
+          <textarea id="f-note" class="fa-input" rows="3" placeholder="اكتب أي حاجة تساعد الفني"></textarea>
+        </div>
+
+        <div class="fa-field">
+          <p class="fa-label">صورة (اختياري)</p>
+          <div class="fa-photo-wrap" id="photo-preview" hidden>
+            <img class="fa-photo" id="photo-img" alt="الصورة اللي اخترتها">
+            <button type="button" class="fa-btn fa-btn-sm" data-variant="ghost" id="photo-clear">شيل الصورة</button>
+          </div>
+          <label class="fa-btn fa-btn-sm fa-file-label">
+            <span id="photo-label">اختار صورة</span>
+            <input type="file" accept="image/*" class="fa-file-input" id="f-photo">
+          </label>
+          <p class="fa-hint">الصورة بتوصل للإدارة مع البلاغ.</p>
+        </div>
+
+        <div class="fa-stack">
+          <button type="button" class="fa-btn" data-variant="primary" id="submit-report">ابعت البلاغ</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="report-done" hidden>
+      <div class="fa-section">
+        <h2>تم الاستلام</h2>
+        <div class="fa-success">
+          <p class="fa-kicker">رقم البلاغ</p>
+          <p class="fa-ticketno fa-ticketno-lg" id="done-number"></p>
+          <span class="fa-chip fa-chip-new">جديد</span>
+          <p class="fa-note">احفظ الرقم ده. بيه تقدر تتابع حالة البلاغ في أي وقت.</p>
+        </div>
+        <dl class="fa-facts" id="done-facts"></dl>
+        <div class="fa-stack">
+          <a class="fa-btn" data-variant="primary" id="done-track" href="#track">تابع حالة البلاغ</a>
+          <button type="button" class="fa-btn" data-variant="secondary" id="done-again">بلاغ تاني</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= المتابعة ================= -->
+  <section id="view-track" hidden>
+    <div class="fa-section">
+      <h2>متابعة بلاغ</h2>
+      <p class="lead">اكتب رقم البلاغ اللي خدته وقت الإبلاغ، وشوف وصل لفين.</p>
+      <div class="fa-field">
+        <label class="fa-label" for="t-number">رقم البلاغ</label>
+        <input id="t-number" class="fa-input is-ltr" type="tel" inputmode="numeric" placeholder="مثال: 1041">
+        <p class="fa-error" id="t-error" hidden></p>
+      </div>
+      <div class="fa-stack">
+        <button type="button" class="fa-btn" data-variant="primary" id="lookup">اعرض الحالة</button>
+      </div>
+      <div id="track-result"></div>
+    </div>
+
+    <div class="fa-section" id="saved-wrap" hidden>
+      <h2>بلاغاتك على الجهاز ده</h2>
+      <div class="fa-list" id="saved-list"></div>
+    </div>
+  </section>
+</main>
+
+<footer class="fa-footer">
+  <p>لو محتاج تكلم حد، راسلنا على واتساب على نفس الرقم اللي بتبعت عليه البلاغات.</p>
+</footer>
+
+<script src="/app.js"></script>
+<script src="/customer.js"></script>
+</body>
+</html>
