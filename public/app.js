@@ -377,6 +377,11 @@ window.FA = (function () {
     return `https://wa.me/${digits}`;
   }
 
+  // أول لمسة على الصفحة بتفتح الصوت، عشان التنبيه يشتغل من غير ما حد يلمس إعدادات الصوت.
+  ['pointerdown', 'touchstart', 'keydown'].forEach((ev) => {
+    window.addEventListener(ev, () => { try { arm(); } catch (e) { /* ignore */ } }, { passive: true });
+  });
+
   return {
     PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER,
     esc, fmtTime, timeAgo, api, toast,
