@@ -42,6 +42,53 @@
     } finally { btn.disabled = false; }
   }
 
+  async function renderPush() {
+    const card = $('push-card');
+    const el = $('push-state');
+    const btn = $('push-enable');
+    const hint = $('push-hint');
+    card.hidden = false;
+    if (FA.isIos() && !FA.standalone()) {
+      btn.hidden = true;
+      el.textContent = 'عشان الإشعارات تشتغل على الآيفون، ضيف الصفحة للشاشة الرئيسية الأول.';
+      hint.textContent = 'من سفاري: زر المشاركة ← «إضافة إلى الشاشة الرئيسية»، وبعدها افتحها من الأيقونة وشغّل الإشعارات.';
+      hint.hidden = false;
+      return;
+    }
+    hint.hidden = true;
+    if (!FA.pushSupported()) {
+      btn.hidden = true;
+      el.textContent = 'المتصفح ده مش بيدعم إشعارات الموبايل. افتح الصفحة من كروم.';
+      return;
+    }
+    const st = await FA.pushStatus();
+    btn.hidden = false;
+    if (st.state === 'on') {
+      el.textContent = 'الإشعارات شغالة ✓ البلاغ الجديد هيوصلك بنغمة الموبايل حتى لو الشاشة مقفولة.';
+      btn.textContent = 'قفل الإشعارات';
+      btn.dataset.mode = 'off';
+    } else if (st.state === 'blocked') {
+      btn.hidden = true;
+      el.textContent = 'الإشعارات مقفولة من المتصفح. افتحها من إعدادات الموقع في المتصفح.';
+    } else {
+      el.textContent = 'شغّلها عشان البلاغ الجديد يوصلك بنغمة الموبايل زي أي إشعار عادي.';
+      btn.textContent = 'شغّل إشعارات الموبايل';
+      btn.dataset.mode = 'on';
+    }
+  }
+
+  $('push-enable').addEventListener('click', async () => {
+    const btn = $('push-enable');
+    btn.disabled = true;
+    try {
+      if (btn.dataset.mode === 'off') { await FA.disablePush(); toast('الإشعارات اتقفلت.'); }
+      else { await FA.enablePush(); toast('الإشعارات شغالة.'); }
+      await renderPush();
+    } catch (err) {
+      toast(err.message === 'permission_denied' ? 'لازم توافق على الإشعارات من المتصفح.' : 'مش قادر أشغّل الإشعارات.');
+    } finally { btn.disabled = false; }
+  });
+
   $('logout').addEventListener('click', async () => {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
     location.reload();
@@ -62,6 +109,7 @@
         loadTickets(true);
       }
     });
+    await renderPush();
     await loadTickets();
     state.timer = setInterval(() => {
       if (document.visibilityState === 'visible' && !$('tab-list').hidden) loadTickets(true).catch(() => {});
