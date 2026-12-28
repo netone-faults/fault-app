@@ -60,7 +60,8 @@ router.post('/auth/logout', wrap(async (req, res) => {
 
 router.get('/auth/me', wrap(async (req, res) => {
   const user = await auth.currentUser(req);
-  res.json({ user: user || null, pushKey: push.publicKey() });
+  const settings = await domain.getSettings();
+  res.json({ user: user || null, pushKey: push.publicKey(), techSound: settings.sounds.tech });
 }));
 
 // ================= العملاء (من غير حساب) =================

@@ -4,7 +4,8 @@
   const { api, esc, fmtTime, PROBLEM, STATUS, chip, timeline, toast } = FA;
   const $ = (id) => document.getElementById(id);
 
-  const state = { me: null, tickets: [], filter: 'open', detail: null, ring: localStorage.getItem('fa-ring') !== 'off', seen: new Set(), seeded: false, timer: null };
+  const state = { me: null, tickets: [], filter: 'open', detail: null, ring: localStorage.getItem('fa-ring') !== 'off', seen: new Set(), seeded: false, timer: null, sound: 'alarm' };
+  const ring = () => FA.play(state.sound || 'alarm');
 
   async function boot() {
     $('ring-toggle').setAttribute('aria-pressed', String(state.ring));
@@ -19,7 +20,7 @@
     state.ring = !state.ring;
     localStorage.setItem('fa-ring', state.ring ? 'on' : 'off');
     $('ring-toggle').setAttribute('aria-pressed', String(state.ring));
-    if (state.ring) { FA.arm(); FA.play('tech'); } else FA.stop();
+    if (state.ring) { FA.arm(); ring(); } else FA.stop();
   });
 
   $('l-submit').addEventListener('click', login);
@@ -50,10 +51,14 @@
     $('login-view').hidden = true;
     $('app-view').hidden = false;
     $('me-name').textContent = state.me.name;
+    try {
+      const me = await api('/api/auth/me');
+      if (me && me.techSound) state.sound = me.techSound;
+    } catch (e) { /* ignore */ }
     FA.registerWorker();
     navigator.serviceWorker?.addEventListener('message', (event) => {
       if (event.data && event.data.type === 'fa-push') {
-        if (state.ring) FA.play('tech');
+        if (state.ring) ring();
         loadTickets(true);
       }
     });
@@ -79,7 +84,7 @@
     if (!state.seeded) { tickets.forEach((t) => state.seen.add(t.number)); state.seeded = true; return; }
     const fresh = tickets.filter((t) => !state.seen.has(t.number) && t.status !== 'fixed');
     tickets.forEach((t) => state.seen.add(t.number));
-    if (fresh.length && state.ring) FA.play('tech');
+    if (fresh.length && state.ring) ring();
   }
 
   function renderList() {
