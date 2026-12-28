@@ -92,7 +92,8 @@ router.post('/public/tickets', wrap(async (req, res) => {
       });
     }
   }
-  res.status(201).json({ number: ticket.number, status: ticket.status });
+  const settings = await domain.getSettings();
+  res.status(201).json({ number: ticket.number, status: ticket.status, reply: settings.auto_reply || '' });
 }));
 
 router.get('/public/tickets/:number', wrap(async (req, res) => {
@@ -281,6 +282,7 @@ router.patch('/admin/settings', wrap(async (req, res) => {
   if (typeof body.admin_phone === 'string') patch.admin_phone = domain.normalizePhone(body.admin_phone);
   if (typeof body.alert_enabled === 'boolean') patch.alert_enabled = body.alert_enabled;
   if (typeof body.notify_whatsapp_on_new === 'boolean') patch.notify_whatsapp_on_new = body.notify_whatsapp_on_new;
+  if (typeof body.auto_reply === 'string') patch.auto_reply = body.auto_reply.trim().slice(0, 500);
   if (body.sounds && typeof body.sounds === 'object') {
     const allowed = { owner: ['alarm', 'siren', 'beeps'], tech: ['tech', 'ping', 'pulse'], closed: ['chime', 'ding', 'soft'] };
     patch.sounds = {};

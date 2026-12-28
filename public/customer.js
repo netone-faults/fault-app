@@ -107,7 +107,7 @@
         },
       });
       rememberNumber(result.number);
-      showDone(result.number);
+      showDone(result.number, result.reply);
     } catch (err) {
       if (err.data && err.data.errors) {
         Object.keys(err.data.errors).forEach((field) => setError(field, err.data.errors[field]));
@@ -122,8 +122,12 @@
     }
   });
 
-  function showDone(number) {
+  function showDone(number, reply) {
     $('done-number').textContent = number;
+    const replyEl = $('done-reply');
+    const text = String(reply || '').trim();
+    replyEl.textContent = text;
+    replyEl.hidden = !text;
     $('done-facts').innerHTML = `
       <div><dt>الاسم</dt><dd>${esc($('f-name').value.trim())}</dd></div>
       <div><dt>نوع العطل</dt><dd>${esc((PROBLEM[problem] || {}).label || '')}</dd></div>

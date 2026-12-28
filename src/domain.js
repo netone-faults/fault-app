@@ -24,6 +24,7 @@ const DEFAULT_SETTINGS = {
   alert_enabled: true,
   sounds: { owner: 'alarm', tech: 'tech', closed: 'chime' },
   notify_whatsapp_on_new: true,
+  auto_reply: 'تم استلام العطل، هيتم التواصل معاك في أقرب وقت.',
 };
 
 // يحوّل أي شكل رقم مصري لصيغة E.164 بدون + (201012345678)

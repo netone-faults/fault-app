@@ -120,8 +120,10 @@ function ticketUrl(number) {
 
 async function notifyTicketReceived(ticket) {
   const link = ticketUrl(ticket.number);
+  const settings = await domain.getSettings();
+  const custom = String(settings.auto_reply || '').trim();
   const lines = [
-    `تم استلام بلاغك يا ${ticket.name}.`,
+    custom || `تم استلام بلاغك يا ${ticket.name}.`,
     `رقم البلاغ: ${ticket.number}`,
     'احفظ الرقم ده، بيه تقدر تتابع حالة البلاغ في أي وقت.',
   ];
