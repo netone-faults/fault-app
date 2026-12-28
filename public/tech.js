@@ -4,7 +4,7 @@
   const { api, esc, fmtTime, PROBLEM, STATUS, chip, timeline, toast } = FA;
   const $ = (id) => document.getElementById(id);
 
-  const state = { me: null, tickets: [], filter: 'open', detail: null, ring: localStorage.getItem('fa-ring') !== 'off', seen: new Set(), seeded: false, timer: null, sound: 'alarm' };
+  const state = { me: null, tickets: [], filter: 'open', detail: null, ring: localStorage.getItem('fa-ring') !== 'off', seen: new Set(), seeded: false, timer: null, sound: 'alarm', impersonating: false };
   const ring = () => FA.play(state.sound || 'alarm');
 
   async function boot() {
@@ -77,6 +77,43 @@
     }
   }
 
+  async function loadImpSettings() {
+    try {
+      const data = await api('/api/admin/technicians');
+      const tech = (data.technicians || []).find((t) => Number(t.id) === Number(state.me.id));
+      if (!tech) return;
+      $('i-name').value = tech.name || '';
+      $('i-phone').value = tech.phone || '';
+      $('i-user').value = tech.username || '';
+      $('imp-settings').hidden = false;
+    } catch (e) { /* ignore */ }
+  }
+
+  $('i-save').addEventListener('click', async () => {
+    const btn = $('i-save');
+    btn.disabled = true;
+    $('i-note').textContent = '';
+    try {
+      const body = { name: $('i-name').value.trim(), phone: $('i-phone').value.trim(), username: $('i-user').value.trim() };
+      if ($('i-pass').value.trim()) body.password = $('i-pass').value.trim();
+      await api(`/api/admin/technicians/${state.me.id}`, { method: 'PATCH', body });
+      $('i-pass').value = '';
+      $('me-name').textContent = body.name || state.me.name;
+      $('imp-name').textContent = body.name || state.me.name;
+      $('i-note').textContent = 'اتحفظ ✓';
+      toast('إعدادات الفني اتحفظت.');
+    } catch (err) {
+      $('i-note').textContent = err.status === 409 ? 'اسم المستخدم ده مستخدم بالفعل.' : 'مش قادر أحفظ.';
+    } finally { btn.disabled = false; }
+  });
+
+  $('imp-back').addEventListener('click', async () => {
+    try {
+      await api('/api/auth/back-to-admin', { method: 'POST' });
+      location.href = '/admin';
+    } catch (e) { toast('مش قادر أرجع للإدارة.'); }
+  });
+
   $('push-enable').addEventListener('click', async () => {
     const btn = $('push-enable');
     btn.disabled = true;
@@ -101,7 +138,9 @@
     try {
       const me = await api('/api/auth/me');
       if (me && me.techSound) state.sound = me.techSound;
+      state.impersonating = !!(me && me.impersonating);
     } catch (e) { /* ignore */ }
+    if (state.impersonating) { $('imp-banner').hidden = false; $('imp-name').textContent = state.me.name; await loadImpSettings(); }
     FA.registerWorker();
     navigator.serviceWorker?.addEventListener('message', (event) => {
       if (event.data && event.data.type === 'fa-push') {

@@ -34,6 +34,12 @@
 </div>
 
 <div id="app-view" hidden>
+  <div class="fa-section" id="imp-banner" hidden style="margin:12px">
+    <p class="fa-hint">انت داخل كصفحة الفني <strong id="imp-name"></strong>. ده عرض من الإدارة.</p>
+    <div class="fa-stack">
+      <button class="fa-btn fa-btn-sm" data-variant="primary" id="imp-back">رجوع للإدارة</button>
+    </div>
+  </div>
   <header class="fa-top">
     <div class="fa-top-in">
       <div class="fa-brand">
@@ -74,6 +80,31 @@
           <button class="fa-btn fa-btn-sm" data-variant="ghost" id="refresh">تحديث</button>
         </div>
         <div id="ticket-list"></div>
+      </div>
+      <div class="fa-section" id="imp-settings" hidden>
+        <div class="fa-section-head">
+          <h2>إعدادات الفني</h2>
+        </div>
+        <div class="fa-field">
+          <label class="fa-label" for="i-name">الاسم</label>
+          <input class="fa-input" id="i-name">
+        </div>
+        <div class="fa-field">
+          <label class="fa-label" for="i-phone">رقم الموبايل</label>
+          <input class="fa-input is-ltr" id="i-phone" type="tel" inputmode="tel">
+        </div>
+        <div class="fa-field">
+          <label class="fa-label" for="i-user">اسم المستخدم</label>
+          <input class="fa-input is-ltr" id="i-user">
+        </div>
+        <div class="fa-field">
+          <label class="fa-label" for="i-pass">باسورد جديد (سيبه فاضي لو مش عايز تغيّره)</label>
+          <input class="fa-input is-ltr" id="i-pass" type="text">
+        </div>
+        <div class="fa-stack">
+          <button class="fa-btn" data-variant="primary" id="i-save">حفظ إعدادات الفني</button>
+        </div>
+        <p class="fa-hint" id="i-note"></p>
       </div>
     </section>
 

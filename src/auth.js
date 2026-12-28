@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const db = require('./db');
 
 const SESSION_COOKIE = 'fa_session';
+const ADMIN_RETURN_COOKIE = 'fa_admin_return';
 const SESSION_DAYS = 30;
 
 function hashPassword(password) {
@@ -100,6 +101,6 @@ function requireAny(req, res, next) {
 }
 
 module.exports = {
-  SESSION_COOKIE, hashPassword, verifyPassword, createSession, destroySession,
+  SESSION_COOKIE, ADMIN_RETURN_COOKIE, hashPassword, verifyPassword, createSession, destroySession,
   currentUser, requireRole, requireAny, cookieOptions, parseCookies,
 };

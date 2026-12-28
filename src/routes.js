@@ -61,7 +61,20 @@ router.post('/auth/logout', wrap(async (req, res) => {
 router.get('/auth/me', wrap(async (req, res) => {
   const user = await auth.currentUser(req);
   const settings = await domain.getSettings();
-  res.json({ user: user || null, pushKey: push.publicKey(), techSound: settings.sounds.tech });
+  const cookies = auth.parseCookies(req.headers.cookie);
+  const impersonating = !!(user && user.role === 'tech' && cookies[auth.ADMIN_RETURN_COOKIE]);
+  res.json({ user: user || null, pushKey: push.publicKey(), techSound: settings.sounds.tech, impersonating });
+}));
+
+// رجوع من صفحة الفني للإدارة بعد ما الأدمن دخل كفني.
+router.post('/auth/back-to-admin', wrap(async (req, res) => {
+  const cookies = auth.parseCookies(req.headers.cookie);
+  const back = cookies[auth.ADMIN_RETURN_COOKIE];
+  if (!back) return res.status(400).json({ error: 'no_return' });
+  await auth.destroySession(req);
+  res.cookie(auth.SESSION_COOKIE, back, auth.cookieOptions(req));
+  res.clearCookie(auth.ADMIN_RETURN_COOKIE, { path: '/' });
+  res.json({ ok: true });
 }));
 
 // ================= العملاء (من غير حساب) =================
@@ -213,6 +226,19 @@ router.post('/admin/technicians', wrap(async (req, res) => {
     if (err.code === '23505') return res.status(409).json({ error: 'username_taken' });
     throw err;
   }
+}));
+
+router.post('/admin/technicians/:id/enter', wrap(async (req, res) => {
+  const tech = await db.one('select id, name, active from technicians where id = $1', [req.params.id]);
+  if (!tech) return res.status(404).json({ error: 'not_found' });
+  if (!tech.active) return bad(res, 'tech_inactive');
+  const cookies = auth.parseCookies(req.headers.cookie);
+  const adminToken = cookies[auth.SESSION_COOKIE];
+  if (!adminToken) return res.status(401).json({ error: 'unauthorized' });
+  const token = await auth.createSession('tech', tech.id);
+  res.cookie(auth.ADMIN_RETURN_COOKIE, adminToken, { ...auth.cookieOptions(req), maxAge: 2 * 60 * 60 * 1000 });
+  res.cookie(auth.SESSION_COOKIE, token, auth.cookieOptions(req));
+  res.json({ ok: true, name: tech.name });
 }));
 
 router.patch('/admin/technicians/:id', wrap(async (req, res) => {

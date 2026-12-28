@@ -455,6 +455,7 @@
         </div>
         <p class="fa-hint">شغال على ${esc(t.open_tickets)} بلاغ مفتوح</p>
         <div class="fa-row">
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" data-enter="${t.id}">دخول كفني</button>
           <button type="button" class="fa-btn fa-btn-sm" data-reset="${t.id}">باسورد جديد</button>
         </div>
       </div>`).join('');
@@ -467,6 +468,19 @@
           await loadTeam();
           toast(tech.active ? 'الفني اتوقف.' : 'الفني اتفعّل.');
         } catch (e) { toast('مش قادر أغيّر حالة الفني.'); }
+      });
+    });
+    box.querySelectorAll('[data-enter]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tech = state.technicians.find((t) => String(t.id) === btn.dataset.enter);
+        btn.disabled = true;
+        try {
+          await api(`/api/admin/technicians/${tech.id}/enter`, { method: 'POST' });
+          location.href = '/tech';
+        } catch (e) {
+          toast('مش قادر أدخل صفحة الفني.');
+          btn.disabled = false;
+        }
       });
     });
     box.querySelectorAll('[data-reset]').forEach((btn) => {
