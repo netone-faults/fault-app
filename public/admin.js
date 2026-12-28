@@ -456,7 +456,29 @@
         <p class="fa-hint">شغال على ${esc(t.open_tickets)} بلاغ مفتوح</p>
         <div class="fa-row">
           <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" data-enter="${t.id}">دخول كفني</button>
+          <button type="button" class="fa-btn fa-btn-sm" data-edit="${t.id}">تعديل</button>
           <button type="button" class="fa-btn fa-btn-sm" data-reset="${t.id}">باسورد جديد</button>
+        </div>
+        <div data-editbox="${t.id}" hidden>
+          <div class="fa-field">
+            <label class="fa-label">الاسم</label>
+            <input class="fa-input" data-e-name="${t.id}" value="${esc(t.name)}">
+          </div>
+          <div class="fa-field">
+            <label class="fa-label">رقم الموبايل</label>
+            <input class="fa-input is-ltr" type="tel" inputmode="tel" data-e-phone="${t.id}" value="${esc(t.phone || '')}">
+          </div>
+          <div class="fa-field">
+            <label class="fa-label">اسم المستخدم</label>
+            <input class="fa-input is-ltr" data-e-user="${t.id}" value="${esc(t.username)}">
+          </div>
+          <div class="fa-field">
+            <label class="fa-label">باسورد جديد (سيبه فاضي لو مش عايز تغيّره)</label>
+            <input class="fa-input is-ltr" type="text" data-e-pass="${t.id}">
+          </div>
+          <div class="fa-stack">
+            <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" data-e-save="${t.id}">حفظ التعديل</button>
+          </div>
         </div>
       </div>`).join('');
 
@@ -479,6 +501,34 @@
           location.href = '/tech';
         } catch (e) {
           toast('مش قادر أدخل صفحة الفني.');
+          btn.disabled = false;
+        }
+      });
+    });
+    box.querySelectorAll('[data-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const panel = box.querySelector(`[data-editbox="${btn.dataset.edit}"]`);
+        if (panel) panel.hidden = !panel.hidden;
+      });
+    });
+    box.querySelectorAll('[data-e-save]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.eSave;
+        const q = (attr) => box.querySelector(`[${attr}="${id}"]`);
+        btn.disabled = true;
+        try {
+          const body = {
+            name: q('data-e-name').value.trim(),
+            phone: q('data-e-phone').value.trim(),
+            username: q('data-e-user').value.trim(),
+          };
+          const pass = q('data-e-pass').value.trim();
+          if (pass) body.password = pass;
+          await api(`/api/admin/technicians/${id}`, { method: 'PATCH', body });
+          await loadTeam();
+          toast('بيانات الفني اتحفظت.');
+        } catch (e) {
+          toast(e.status === 409 ? 'اسم المستخدم ده مستخدم بالفعل.' : 'مش قادر أحفظ بيانات الفني.');
           btn.disabled = false;
         }
       });
