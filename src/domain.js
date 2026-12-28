@@ -22,7 +22,7 @@ const DEFAULT_SETTINGS = {
   business_name: 'بلاغات النت',
   admin_phone: '',
   alert_enabled: true,
-  sounds: { owner: 'alarm', tech: 'tech', closed: 'chime' },
+  sounds: { owner: 'alarm', tech: 'alarm', closed: 'chime' },
   notify_whatsapp_on_new: true,
   auto_reply: 'تم استلام العطل، هيتم التواصل معاك في أقرب وقت.',
 };
@@ -58,7 +58,15 @@ function formatTime(date) {
 
 async function getSettings() {
   const row = await db.one('select value from settings where key = $1', ['app']);
-  return { ...DEFAULT_SETTINGS, ...(row ? row.value : {}) };
+  const saved = row ? row.value : {};
+  const merged = {
+    ...DEFAULT_SETTINGS,
+    ...saved,
+    sounds: { ...DEFAULT_SETTINGS.sounds, ...(saved.sounds || {}) },
+  };
+  // النغمة القديمة للفني كانت قصيرة وواطية؛ بنرقّيها لصفارة الإدارة زي ما اتطلب.
+  if (merged.sounds.tech === 'tech') merged.sounds.tech = 'alarm';
+  return merged;
 }
 
 async function saveSettings(patch) {

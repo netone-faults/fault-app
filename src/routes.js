@@ -284,7 +284,7 @@ router.patch('/admin/settings', wrap(async (req, res) => {
   if (typeof body.notify_whatsapp_on_new === 'boolean') patch.notify_whatsapp_on_new = body.notify_whatsapp_on_new;
   if (typeof body.auto_reply === 'string') patch.auto_reply = body.auto_reply.trim().slice(0, 500);
   if (body.sounds && typeof body.sounds === 'object') {
-    const allowed = { owner: ['alarm', 'siren', 'beeps'], tech: ['tech', 'ping', 'pulse'], closed: ['chime', 'ding', 'soft'] };
+    const allowed = { owner: ['alarm', 'siren', 'beeps'], tech: ['alarm', 'siren', 'beeps', 'tech', 'ping', 'pulse'], closed: ['chime', 'ding', 'soft'] };
     patch.sounds = {};
     for (const key of Object.keys(allowed)) {
       if (allowed[key].includes(body.sounds[key])) patch.sounds[key] = body.sounds[key];
