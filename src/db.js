@@ -5,8 +5,18 @@ const { Pool } = require('pg');
 
 let pool = null;
 
+// رابط القاعدة: Vercel (تكامل Neon) بيحط DATABASE_URL ممرّر عبر PgBouncer وDATABASE_URL_UNPOOLED مباشر.
+// الترحيلات بتستخدم pg_advisory_lock (قفل جلسة) وده مش مضمون مع الـ pooler، فبنفضّل المباشر.
+function databaseUrl() {
+  return process.env.DATABASE_URL_UNPOOLED
+    || process.env.POSTGRES_URL_NON_POOLING
+    || process.env.DATABASE_URL
+    || process.env.POSTGRES_URL
+    || '';
+}
+
 function sslConfig() {
-  const url = process.env.DATABASE_URL || '';
+  const url = databaseUrl();
   if (process.env.PGSSLMODE === 'disable') return false;
   if (/sslmode=(require|verify-ca|verify-full)/.test(url) || process.env.PGSSL === 'require') {
     return { rejectUnauthorized: false };
@@ -16,7 +26,7 @@ function sslConfig() {
 
 function getPool() {
   if (pool) return pool;
-  const connectionString = process.env.DATABASE_URL;
+  const connectionString = databaseUrl();
   if (!connectionString) throw new Error('DATABASE_URL مش متظبط. شوف .env.example');
   pool = new Pool({
     connectionString,
@@ -94,4 +104,4 @@ async function close() {
   if (pool) { const p = pool; pool = null; await p.end(); }
 }
 
-module.exports = { getPool, q, one, many, tx, migrate, close };
+module.exports = { getPool, q, one, many, tx, migrate, close, databaseUrl };

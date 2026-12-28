@@ -1,10 +1,60 @@
 # النشر على استضافة مجانية من غير كارت
 
-المسار الفعلي: **Neon** (قاعدة بيانات) + **Netlify** (استضافة). الاتنين مجانيين ومن غير كارت.
+المسار الفعلي: **Neon** (قاعدة بيانات) + **Vercel** (استضافة). الاتنين مجانيين ومن غير كارت.
+مسار Netlify موجود كبديل (شغال، بس النطاق `*.netlify.app` محجوب عند مشغّلي الإنترنت في مصر).
+مسار Render متوقف: بيطلب كارت.
+
+## المسار الفعلي: Vercel + Neon
+
+الريبو فيه `vercel.json` و`api/index.js`: نفس تطبيق Express بيتشغّل كـ Vercel Function واحدة،
+والملفات الثابتة من `public/` بتتقدم من الشبكة.
+
+إعدادات الاستيراد: Framework Preset = **Other** · Root Directory = `.` · Build Command = فاضي ·
+Output Directory = `public` · Install Command = `npm install` · Node = **22.x**.
+(كل الإعدادات دي موجودة في `vercel.json`، فالفورم بيمتلا لوحده.)
+
+### قاعدة البيانات
+
+تكامل Neon في Vercel بيحط `DATABASE_URL` (ممرّر) و`DATABASE_URL_UNPOOLED` (مباشر).
+الكود بيفضّل **المباشر** لأن الترحيلات بتستخدم `pg_advisory_lock` (قفل جلسة) وده مش مضمون مع الـ pooler.
+الترتيب: `DATABASE_URL_UNPOOLED` → `POSTGRES_URL_NON_POOLING` → `DATABASE_URL` → `POSTGRES_URL`.
+
+الجداول بتتعمل لوحدها أول طلب (`ensureReady` في `src/server.js` بينده `db.migrate()` مرة واحدة لكل نسخة،
+وبيطبّق `src/migrations/*.sql` ويسجلها في `schema_migrations`).
+
+### المتغيرات
+
+| المتغير | لازم؟ | القيمة |
+| --- | --- | --- |
+| `DATABASE_URL` / `DATABASE_URL_UNPOOLED` | أيوه (واحد منهم) | بيتحطوا أوتوماتيك من تكامل Neon |
+| `ADMIN_PASSWORD` | أيوه عمليًا | باسورد قوي — بيتقرا أول تشغيل بس لما مفيش حساب إدارة |
+| `WA_VERIFY_TOKEN` | أيوه | كلمة تختارها، ونفسها في Meta → Webhook |
+| `WA_APP_SECRET` | أيوه | Meta → App settings → Basic |
+| `WA_TOKEN` | أيوه | توكن System user دائم |
+| `WA_PHONE_NUMBER_ID` | أيوه | 1506498885882804 |
+| `ADMIN_USERNAME` | اختياري | افتراضي `admin` |
+| `ADMIN_NAME` | اختياري | افتراضي «صاحب الشغل» |
+| `COOKIE_SECURE` | اختياري | على Vercel الكوكي Secure أوتوماتيك من `x-forwarded-proto` |
+| `WA_GRAPH_VERSION` | اختياري | افتراضي `v25.0` |
+| `PUBLIC_BASE_URL` | اختياري | افتراضي `https://` + `VERCEL_PROJECT_PRODUCTION_URL` |
+
+مفاتيح VAPID مش محتاجة أي متغير: بتتولد أول تشغيل وتتحفظ في جدول `settings`، والكتابة متأمّنة ضد
+نسختين بيتولّدوا في نفس اللحظة (اللي يحفظ الأول هو اللي بيفضل).
+
+### الفرق عن سيرفر عادي
+
+- مفيش ملفات على الديسك: كل حاجة في قاعدة البيانات، فالسكون مش بيضيع حاجة.
+- مفيش عملية طويلة: الإشعارات بتتبعت بعد الرد عن طريق `waitUntil` من `@vercel/functions`،
+  وأول ما النسخة تقوم بتعمل محاولة إرسال لأي إشعار لسه مستني.
+- الترحيلات لازم تتحط في حزمة الدالة (`includeFiles` في `vercel.json`) لأنها بتتقرا من الديسك.
+- `req.url` بيتحفظ زي ما هو بعد الـ rewrites، فـ Express بيشوف نفس المسارات.
+- الـ rate limit بتاع تسجيل الدخول في الذاكرة، فبيتصفّر مع كل نسخة جديدة (تخفيف بسيط، مش مشكلة عملية).
+
+## المسار البديل: Netlify
 مسار Render موجود تحت كمرجع، بس متوقف عمليًا: Render بقت بتطلب كارت (+ تفويض دولار) لإنشاء خدمة مجانية
 على الحسابات الجديدة.
 
-## المسار الفعلي: Netlify + Neon
+## Netlify + Neon
 
 الريبو فيه `netlify.toml` و`netlify/functions/api.js` جاهزين: نفس تطبيق Express بيلفّه `serverless-http`،
 والملفات الثابتة (`public/`) بتتقدم من الـ CDN، و`/api/*` و`/webhook/*` بيروحوا للـ function.

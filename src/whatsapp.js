@@ -8,13 +8,22 @@ const domain = require('./domain');
 function graphBase() { return process.env.WA_GRAPH_BASE || 'https://graph.facebook.com'; }
 function graphVersion() { return process.env.WA_GRAPH_VERSION || 'v25.0'; }
 
+// لينك الموقع العام: PUBLIC_BASE_URL لو موجود، وإلا دومين Vercel للإنتاج، وإلا Render.
+function publicBaseUrl() {
+  const explicit = process.env.PUBLIC_BASE_URL;
+  if (explicit) return explicit.replace(/\/$/, '');
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`.replace(/\/$/, '');
+  if (process.env.RENDER_EXTERNAL_URL) return process.env.RENDER_EXTERNAL_URL.replace(/\/$/, '');
+  return '';
+}
+
 function cfg() {
   return {
     token: process.env.WA_TOKEN || '',
     phoneNumberId: process.env.WA_PHONE_NUMBER_ID || '',
     appSecret: process.env.WA_APP_SECRET || '',
     verifyToken: process.env.WA_VERIFY_TOKEN || '',
-    appUrl: (process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/$/, ''),
+    appUrl: publicBaseUrl(),
   };
 }
 

@@ -56,7 +56,18 @@ function createApp() {
   // بعد أي طلب بيغيّر حاجة (بلاغ، رد، حالة، إشعار تجريبي) ابعت الإشعارات المستنية.
   app.use((req, res, next) => {
     if (req.method !== 'GET') {
-      res.on('finish', () => { if (res.statusCode < 400) push.notifyPending(); });
+      res.on('finish', () => {
+        if (res.statusCode >= 400) return;
+        // على Vercel الدالة بتتجمد بعد الرد، فبنستخدم waitUntil عشان الإرسال يكمّل.
+        if (process.env.VERCEL) {
+          try {
+            const { waitUntil } = require('@vercel/functions');
+            waitUntil(push.dispatchPending().catch(() => {}));
+            return;
+          } catch (_) { /* مش موجودة؟ نكمل بالطريقة العادية */ }
+        }
+        push.notifyPending();
+      });
     }
     next();
   });

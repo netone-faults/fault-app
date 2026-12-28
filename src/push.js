@@ -18,13 +18,23 @@ async function loadOrCreateKeys() {
   const current = (row && row.value) || {};
   if (current.vapid && current.vapid.publicKey && current.vapid.privateKey) return current.vapid;
   const generated = webpush.generateVAPIDKeys();
-  const next = { ...current, vapid: generated };
-  await db.q(
-    `insert into settings (key, value) values ('app', $1::jsonb)
-     on conflict (key) do update set value = excluded.value, updated_at = now()`,
-    [JSON.stringify(next)]
+  // على الاستضافة اللي بتشتغل بالطلب ممكن نسختين يولدوا في نفس اللحظة.
+  // أول واحد بيحفظ، والتاني بيقرا المفاتيح المحفوظة وبيستخدمها بدل بتاعته.
+  const saved = await db.one(
+    `insert into settings (key, value) values ('app', jsonb_build_object('vapid', $1::jsonb))
+     on conflict (key) do update
+       set value = case when settings.value ? 'vapid' then settings.value
+                        else settings.value || jsonb_build_object('vapid', $1::jsonb) end,
+           updated_at = now()
+     returning value`,
+    [JSON.stringify(generated)]
   );
-  console.log('[push] generated VAPID keys and saved them in the database');
+  const stored = saved && saved.value && saved.value.vapid;
+  if (stored && stored.publicKey && stored.privateKey) {
+    if (stored.publicKey !== generated.publicKey) console.log('[push] used the VAPID keys already stored in the database');
+    else console.log('[push] generated VAPID keys and saved them in the database');
+    return stored;
+  }
   return generated;
 }
 
