@@ -335,6 +335,43 @@
     location.reload();
   });
 
+  // ===== شات مباشر مع الإدارة (مش مربوط ببلاغ) =====
+  function staffBubbles(messages) {
+    if (!messages || !messages.length) return '<p class="fa-chat-empty">لسه مفيش رسايل. اكتب أول رسالة للإدارة.</p>';
+    return messages.map((m) => `<div class="fa-bubble fa-bubble-${m.fromRole === 'tech' ? 'out' : 'in'}">
+      <p class="fa-bubble-body">${esc(m.body)}</p>
+      <p class="fa-bubble-meta">${esc(m.authorName || (m.fromRole === 'admin' ? 'الإدارة' : 'الفني'))} · ${esc(fmtTime(m.at))}</p>
+    </div>`).join('');
+  }
+
+  async function loadStaffChat() {
+    try {
+      const data = await api('/api/tech/chat');
+      const list = $('staff-chat-list');
+      if (list) { list.innerHTML = staffBubbles(data.messages); list.scrollTop = list.scrollHeight; }
+    } catch (e) { /* الشبكة قطعت: نحاول تاني بعدين */ }
+  }
+
+  async function sendStaffChat() {
+    const input = $('staff-chat-input');
+    const body = input.value.trim();
+    if (!body) { toast('اكتب الرسالة الأول.'); return; }
+    const btn = $('staff-chat-send');
+    btn.disabled = true;
+    try {
+      await api('/api/tech/chat', { method: 'POST', body: { body } });
+      input.value = '';
+      await loadStaffChat();
+      toast('وصلت للإدارة.');
+    } catch (e) { toast('الرسالة مابعتتش. جرب تاني.'); }
+    finally { btn.disabled = false; }
+  }
+
+  $('staff-chat-send').addEventListener('click', sendStaffChat);
+  $('staff-chat-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) sendStaffChat();
+  });
+
   // ===== الحضور: الإدارة بتشوف «أونلاين» طول ما الصفحة دي مفتوحة =====
   // نبضة كل نص دقيقة. الصفحة اللي في الخلفية المتصفح بيبطّأ مؤقتها لحد دقيقة
   // تقريبًا، فالسيرفر بيعتبره أونلاين لو آخر نبضة في آخر ٩٠ ثانية. وأول ما
@@ -401,6 +438,7 @@
     });
     await renderPush();
     await loadTickets();
+    await loadStaffChat();
     // رنة كانت مستنية والتطبيق كان مقفول؟ نكمّلها دلوقتي.
     await checkPendingRing();
     document.addEventListener('visibilitychange', () => {

@@ -854,10 +854,21 @@
         <p class="fa-hint">شغال على ${esc(t.open_tickets)} بلاغ مفتوح</p>
         <div class="fa-row">
           <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" data-ring="${t.id}">رن للفني</button>
+          <button type="button" class="fa-btn fa-btn-sm" data-chat="${t.id}">شات</button>
           ${t.phone ? `<a class="fa-btn fa-btn-sm" href="tel:${esc(t.phone)}">اتصل بالفني</a>` : ''}
           <button type="button" class="fa-btn fa-btn-sm" data-enter="${t.id}">دخول كفني</button>
           <button type="button" class="fa-btn fa-btn-sm" data-edit="${t.id}">تعديل</button>
           <button type="button" class="fa-btn fa-btn-sm" data-reset="${t.id}">باسورد جديد</button>
+        </div>
+        <div data-chatbox="${t.id}" hidden>
+          <p class="fa-label">شات مع ${esc(t.name)}</p>
+          <div class="fa-chat" data-chatlist="${t.id}"><p class="fa-chat-empty">بيحمّل…</p></div>
+          <textarea class="fa-input" rows="2" data-chatinput="${t.id}" placeholder="اكتب رسالة للفني…"></textarea>
+          <div class="fa-row">
+            <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" data-chatsend="${t.id}">إرسال للفني</button>
+          </div>
+          <p class="fa-label">آخر ردوده على العملاء</p>
+          <div class="fa-list" data-chatactivity="${t.id}"><p class="fa-empty">لسه مفيش ردود.</p></div>
         </div>
         <div data-editbox="${t.id}" hidden>
           <div class="fa-field">
@@ -916,6 +927,56 @@
         } catch (e) {
           toast(e.status === 400 ? 'الفني متوقف، مش هيرن.' : 'مش قادر أرن على الفني.');
         } finally { btn.disabled = false; }
+      });
+    });
+    // شات مباشر مع الفني + آخر ردوده على العملاء (متابعة أسلوبه).
+    const staffBubbles = (messages, meRole) => {
+      if (!messages || !messages.length) return '<p class="fa-chat-empty">لسه مفيش رسايل. اكتب أول رسالة.</p>';
+      return messages.map((m) => `<div class="fa-bubble fa-bubble-${m.fromRole === meRole ? 'out' : 'in'}">
+        <p class="fa-bubble-body">${esc(m.body)}</p>
+        <p class="fa-bubble-meta">${esc(m.authorName || (m.fromRole === 'admin' ? 'الإدارة' : 'الفني'))} · ${esc(fmtTime(m.at))}</p>
+      </div>`).join('');
+    };
+    async function loadStaffChat(id) {
+      const list = box.querySelector(`[data-chatlist="${id}"]`);
+      const act = box.querySelector(`[data-chatactivity="${id}"]`);
+      try {
+        const data = await api(`/api/admin/technicians/${id}/chat`);
+        if (list) list.innerHTML = staffBubbles(data.messages, 'admin');
+        if (act) {
+          act.innerHTML = (data.activity || []).length
+            ? data.activity.map((a) => `<div class="fa-row" style="justify-content:space-between">
+                <span class="fa-hint">بلاغ ${esc(a.ticketNumber)}</span>
+                <span class="fa-hint">${esc(fmtTime(a.at))}</span>
+              </div><p class="fa-hint">${esc(a.body)}</p>`).join('')
+            : '<p class="fa-empty">لسه مفيش ردود على العملاء.</p>';
+        }
+        if (list) list.scrollTop = list.scrollHeight;
+      } catch (e) {
+        if (list) list.innerHTML = '<p class="fa-chat-empty">مش قادر أجيب الشات.</p>';
+      }
+    }
+    box.querySelectorAll('[data-chat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const panel = box.querySelector(`[data-chatbox="${btn.dataset.chat}"]`);
+        if (!panel) return;
+        panel.hidden = !panel.hidden;
+        if (!panel.hidden) loadStaffChat(btn.dataset.chat);
+      });
+    });
+    box.querySelectorAll('[data-chatsend]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.chatsend;
+        const input = box.querySelector(`[data-chatinput="${id}"]`);
+        const body = input.value.trim();
+        if (!body) { toast('اكتب الرسالة الأول.'); return; }
+        btn.disabled = true;
+        try {
+          await api(`/api/admin/technicians/${id}/chat`, { method: 'POST', body: { body } });
+          input.value = '';
+          await loadStaffChat(id);
+        } catch (e) { toast('الرسالة مابعتتش. جرب تاني.'); }
+        finally { btn.disabled = false; }
       });
     });
     box.querySelectorAll('[data-edit]').forEach((btn) => {

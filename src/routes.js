@@ -676,6 +676,61 @@ router.post('/admin/technicians', wrap(async (req, res) => {
   }
 }));
 
+function serializeStaff(m) {
+  return {
+    id: Number(m.id), fromRole: m.from_role, authorName: m.author_name || null,
+    body: m.body, at: m.created_at,
+  };
+}
+
+// شات مباشر بين الإدارة والفني — مش مربوط ببلاغ.
+router.get('/admin/technicians/:id/chat', wrap(async (req, res) => {
+  const tech = await db.one('select id, name, active from technicians where id = $1', [req.params.id]);
+  if (!tech) return res.status(404).json({ error: 'not_found' });
+  const rows = await db.many(
+    'select * from staff_messages where technician_id = $1 order by id asc limit 200', [tech.id]
+  );
+  await db.q(
+    `update staff_messages set read_by_admin_at = now()
+      where technician_id = $1 and from_role = 'tech' and read_by_admin_at is null`, [tech.id]
+  );
+  // آخر ردوده على العملاء، عشان الإدارة تتابع أسلوبه وردوده.
+  const activity = await db.many(
+    `select m.id, m.body, m.created_at, t.number
+       from ticket_messages m join tickets t on t.id = m.ticket_id
+      where m.author_type = 'technician' and t.technician_id = $1
+      order by m.id desc limit 8`, [tech.id]
+  );
+  res.json({
+    technician: { id: Number(tech.id), name: tech.name },
+    messages: rows.map(serializeStaff),
+    activity: activity.map((a) => ({ id: Number(a.id), body: a.body, at: a.created_at, ticketNumber: a.number })),
+  });
+}));
+
+router.post('/admin/technicians/:id/chat', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const tech = await db.one('select id, name, active from technicians where id = $1', [req.params.id]);
+  if (!tech) return res.status(404).json({ error: 'not_found' });
+  const body = String(req.body?.body || '').trim().slice(0, 2000);
+  if (!body) return bad(res, 'empty_message');
+  await db.q(
+    `insert into staff_messages (technician_id, from_role, author_name, body, read_by_admin_at)
+     values ($1, 'admin', $2, $3, now())`, [tech.id, user.name, body]
+  );
+  const settings = await domain.getSettings();
+  await db.q(
+    `insert into notifications (kind, target_role, target_id, title, body, url, sound)
+     values ('staff_chat', 'tech', $1, $2, $3, $4, $5)`,
+    [tech.id, `رسالة من ${user.name}`, body.slice(0, 140), '/tech.html?chat=1', settings.sounds.tech]
+  );
+  push.notifyPending();
+  const rows = await db.many(
+    'select * from staff_messages where technician_id = $1 order by id asc limit 200', [tech.id]
+  );
+  res.status(201).json({ ok: true, messages: rows.map(serializeStaff) });
+}));
+
 // رنة على الفني من تاب «الفريق» — من غير بلاغ (زي «تعالى» أو «فينك»).
 // نفس جدول الرنات ونفس مسار الإشعارات، بس من غير بلاغ مرتبط.
 router.post('/admin/technicians/:id/ring', wrap(async (req, res) => {
@@ -911,6 +966,40 @@ router.use('/tech', auth.requireRole('tech'), (req, res, next) => {
   }
   next();
 });
+
+// شات الفني مع الإدارة.
+router.get('/tech/chat', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const rows = await db.many(
+    'select * from staff_messages where technician_id = $1 order by id asc limit 200', [user.id]
+  );
+  await db.q(
+    `update staff_messages set read_by_tech_at = now()
+      where technician_id = $1 and from_role = 'admin' and read_by_tech_at is null`, [user.id]
+  );
+  res.json({ messages: rows.map(serializeStaff) });
+}));
+
+router.post('/tech/chat', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const body = String(req.body?.body || '').trim().slice(0, 2000);
+  if (!body) return bad(res, 'empty_message');
+  await db.q(
+    `insert into staff_messages (technician_id, from_role, author_name, body, read_by_tech_at)
+     values ($1, 'tech', $2, $3, now())`, [user.id, user.name, body]
+  );
+  const settings = await domain.getSettings();
+  await db.q(
+    `insert into notifications (kind, target_role, title, body, url, sound)
+     values ('staff_chat', 'admin', $1, $2, $3, $4)`,
+    [`رسالة من ${user.name}`, body.slice(0, 140), '/admin.html?team=1', settings.sounds.owner]
+  );
+  push.notifyPending();
+  const rows = await db.many(
+    'select * from staff_messages where technician_id = $1 order by id asc limit 200', [user.id]
+  );
+  res.status(201).json({ ok: true, messages: rows.map(serializeStaff) });
+}));
 
 // ================= حضور الفني (أونلاين / أوفلاين) =================
 // صفحة الفني بتبعت نبضة وهي مفتوحة. الإدارة بتشوف «أونلاين» طول ما آخر نبضة
