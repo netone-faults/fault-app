@@ -535,17 +535,61 @@ window.FA = (function () {
 
   // محادثة البلاغ: رسايل العميل وردود الشغل في نفس الخيط.
   // perspective: business = انت الشغل، customer = انت العميل. رسايلك انت بتبقى في ناحية «out».
-  function chatThread(messages, { empty = 'لسه مفيش رسايل.', perspective = 'business' } = {}) {
+  function chatThread(messages, { empty = 'لسه مفيش رسايل.', perspective = 'business', me = null } = {}) {
     if (!messages || !messages.length) return `<p class="fa-chat-empty">${esc(empty)}</p>`;
     return messages.map((m) => {
       const mine = perspective === 'customer' ? m.direction === 'in' : m.direction === 'out';
       const who = m.authorName || (m.direction === 'in' ? 'العميل' : 'الشغل');
       const chan = m.channel === 'whatsapp' ? ' · واتساب' : m.channel === 'system' ? ' · رد تلقائي' : '';
-      return `<div class="fa-bubble fa-bubble-${mine ? 'out' : 'in'}">
+      const reactions = m.reactions || [];
+      const liked = me
+        ? reactions.some((r) => r.role === me.role && (me.id == null || Number(r.actorId) === Number(me.id)))
+        : false;
+      const quote = m.replyTo
+        ? `<p class="fa-quote">رد على ${esc(m.replyTo.author || 'رسالة')}: ${esc(m.replyTo.body)}</p>`
+        : '';
+      return `<div class="fa-bubble fa-bubble-${mine ? 'out' : 'in'}" data-msg="${Number(m.id)}">
+        ${quote}
         <p class="fa-bubble-body">${esc(m.body)}</p>
         <p class="fa-bubble-meta">${esc(who)} · ${esc(fmtTime(m.at))}${esc(chan)}</p>
+        <div class="fa-msg-actions">
+          <button type="button" class="fa-react${liked ? ' is-on' : ''}" data-react="${Number(m.id)}" aria-pressed="${liked}">👍${reactions.length ? ' ' + reactions.length : ''}</button>
+          <button type="button" class="fa-reply" data-reply="${Number(m.id)}">رد</button>
+        </div>
       </div>`;
     }).join('');
+  }
+
+  // ضغطة على 👍 أو «رد» جوه الخيط (تفويض واحد بدل ما نربط كل رسالة لوحدها).
+  function wireChatActions(box, { onReact, onReply } = {}) {
+    if (!box) return;
+    box.addEventListener('click', (event) => {
+      const react = event.target.closest('[data-react]');
+      if (react && onReact) { onReact(Number(react.dataset.react)); return; }
+      const reply = event.target.closest('[data-reply]');
+      if (reply && onReply) onReply(Number(reply.dataset.reply));
+    });
+  }
+
+  // شريط «بترد على…» فوق خانة الكتابة.
+  function makeReplier({ bar, input } = {}) {
+    let current = null;
+    function clear() {
+      current = null;
+      if (bar) { bar.hidden = true; bar.innerHTML = ''; }
+    }
+    function set(message) {
+      current = message;
+      if (bar) {
+        bar.hidden = false;
+        bar.innerHTML = `<span>بترد على ${esc(message.author || 'رسالة')}: ${esc(String(message.body || '').slice(0, 60))}</span>`
+          + '<button type="button" data-cancel-reply>إلغاء</button>';
+        const cancel = bar.querySelector('[data-cancel-reply]');
+        if (cancel) cancel.addEventListener('click', clear);
+      }
+      if (input && input.focus) input.focus();
+    }
+    return { set, clear, current: () => current, id: () => (current ? Number(current.id) : null) };
   }
 
   // تحديث حيّ من غير refresh: بيسأل عن الرسايل الجديدة بس (مش الخيط كله).
@@ -615,6 +659,6 @@ window.FA = (function () {
     pushSupported, pushStatus, enablePush, disablePush, registerWorker, isIos, standalone,
     syncPush, pushTest, pushServerStatus, endpointTail, installAvailable, promptInstall,
     subscribeTicketPush, ticketPushStatus, ticketPushTest,
-    chip, timeline, waLink, chatThread, liveMessages,
+    chip, timeline, waLink, chatThread, liveMessages, wireChatActions, makeReplier,
   };
 })();

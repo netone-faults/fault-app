@@ -143,8 +143,9 @@ router.post('/public/tickets/:number/messages', wrap(async (req, res) => {
   if (!ticket) return res.status(404).json({ error: 'not_found' });
   if (ticket.status === 'fixed') return res.status(409).json({ error: 'ticket_closed' });
 
+  const replyToId = Number(req.body?.replyToId) || null;
   await domain.addMessage(ticket.id, {
-    direction: 'in', channel: 'app', authorType: 'customer', authorName: ticket.name, body,
+    direction: 'in', channel: 'app', authorType: 'customer', authorName: ticket.name, body, replyToId,
   });
   const settings = await domain.getSettings();
   await db.q(
@@ -231,6 +232,21 @@ router.post('/public/tickets/:number/push/test', wrap(async (req, res) => {
   res.status(201).json({ ok: true, id: Number(note.id), delaySeconds: delay });
 }));
 
+// تفاعل العميل على رسالة في بلاغه (واحد لكل عميل على كل رسالة).
+router.post('/public/tickets/:number/messages/:messageId/react', wrap(async (req, res) => {
+  const ip = clientIp(req);
+  if (limited(`creact:${ip}`, 120, 10 * 60 * 1000)) return res.status(429).json({ error: 'too_many_lookups' });
+  const number = Number(String(req.params.number).replace(/[^0-9]/g, ''));
+  const ticket = await domain.getTicketByNumber(number);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  const result = await domain.toggleReaction(ticket.id, req.params.messageId, {
+    role: 'customer', actorId: Number(ticket.id), emoji: String(req.body?.emoji || '👍').slice(0, 4),
+  });
+  if (!result.ok) return res.status(404).json({ error: 'not_found' });
+  const messages = await domain.listMessages(ticket.id);
+  res.json({ ok: true, messages: messages.map(domain.serializeMessage) });
+}));
+
 // ================= الإدارة =================
 router.use('/admin', auth.requireRole('admin'));
 
@@ -279,6 +295,7 @@ router.post('/admin/tickets/:id/messages', wrap(async (req, res) => {
   await domain.addMessage(ticket.id, {
     direction: 'out', channel, authorType: user.role === 'tech' ? 'technician' : 'admin',
     authorName: user.name, body, waMessageId: sent && sent.id ? sent.id : null,
+    replyToId: Number(req.body?.replyToId) || null,
   });
 
   // العميل بيترن على موبايله هو كمان (حتى لو الصفحة مقفولة).
@@ -364,6 +381,18 @@ router.get('/admin/tickets/:id/messages', wrap(async (req, res) => {
   const messages = await domain.listMessages(ticket.id, { after: afterId(req) });
   if (messages.length) await domain.markMessagesRead(ticket.id, 'business');
   res.json({ messages: messages.map(domain.serializeMessage) });
+}));
+
+router.post('/admin/tickets/:id/messages/:messageId/react', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const ticket = await domain.getTicketById(req.params.id);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  const result = await domain.toggleReaction(ticket.id, req.params.messageId, {
+    role: 'admin', actorId: Number(user.id), emoji: String(req.body?.emoji || '👍').slice(0, 4),
+  });
+  if (!result.ok) return res.status(404).json({ error: 'not_found' });
+  const messages = await domain.listMessages(ticket.id);
+  res.json({ ok: true, messages: messages.map(domain.serializeMessage) });
 }));
 
 router.get('/admin/technicians', wrap(async (req, res) => {
@@ -536,6 +565,7 @@ router.post('/tech/tickets/:id/messages', wrap(async (req, res) => {
   await domain.addMessage(ticket.id, {
     direction: 'out', channel, authorType: 'technician',
     authorName: ctx.user.name, body, waMessageId: sent && sent.id ? sent.id : null,
+    replyToId: Number(req.body?.replyToId) || null,
   });
 
   // نفس الحكاية: الفني بيرد والعميل بيترن على موبايله.
@@ -553,6 +583,17 @@ router.post('/tech/tickets/:id/messages', wrap(async (req, res) => {
     whatsapp: wa.isConfigured(),
     messages: messages.map(domain.serializeMessage),
   });
+}));
+
+router.post('/tech/tickets/:id/messages/:messageId/react', wrap(async (req, res) => {
+  const ctx = await techTicket(req, res);
+  if (!ctx) return;
+  const result = await domain.toggleReaction(ctx.data.ticket.id, req.params.messageId, {
+    role: 'tech', actorId: Number(ctx.user.id), emoji: String(req.body?.emoji || '👍').slice(0, 4),
+  });
+  if (!result.ok) return res.status(404).json({ error: 'not_found' });
+  const messages = await domain.listMessages(ctx.data.ticket.id);
+  res.json({ ok: true, messages: messages.map(domain.serializeMessage) });
 }));
 
 router.get('/tech/tickets/:id', wrap(async (req, res) => {

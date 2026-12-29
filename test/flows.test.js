@@ -827,3 +827,71 @@ test('تجربة الإشعار للعميل بتتجدول على السيرف�
   assert.equal(note.sent_at, null, 'التجربة ميتاخدش قبل ميعادها');
   assert.ok(new Date(note.send_after).getTime() > Date.now() + 20000, 'معاده بعد ٣٠ ثانية');
 });
+
+// ============ رد باقتباس + تفاعل على الرسايل ============
+test('العميل بيرد على رسالة معيّنة باقتباس، والإدارة بتشوف الاقتباس', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل اقتباس', phone: '01099887766', line: '711', problem: 'slow' },
+  });
+  const number = created.body.number;
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === number);
+  const admin = await call(`/api/admin/tickets/${ticket.id}/messages`, {
+    method: 'POST', cookie: adminCookie, body: { body: 'هنبعتلك فني بكرة الصبح' },
+  });
+  const target = admin.body.messages.slice(-1)[0];
+
+  const reply = await call(`/api/public/tickets/${number}/messages`, {
+    method: 'POST', body: { body: 'بكرة الساعة كام؟', replyToId: target.id },
+  });
+  assert.equal(reply.status, 201);
+  const last = reply.body.messages.slice(-1)[0];
+  assert.equal(Number(last.replyTo.id), Number(target.id));
+  assert.ok(last.replyTo.body.includes('هنبعتلك فني'));
+
+  // رد باقتباس على رسالة من بلاغ تاني = مرفوض (بيتسجل من غير اقتباس)
+  const other = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل تاني', phone: '01099887777', line: '712', problem: 'outage' },
+  });
+  const wrong = await call(`/api/public/tickets/${other.body.number}/messages`, {
+    method: 'POST', body: { body: 'اقتباس غلط', replyToId: target.id },
+  });
+  assert.equal(wrong.body.messages.slice(-1)[0].replyTo, null);
+});
+
+test('تفاعل واحد لكل شخص: الإعجاب بيتضاف وبيتشال، وكل دور لوحده', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل تفاعل', phone: '01099887788', line: '713', problem: 'router' },
+  });
+  const number = created.body.number;
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === number);
+  await call(`/api/admin/tickets/${ticket.id}/assign`, { method: 'POST', cookie: adminCookie, body: { technicianId: techIds.mahmoud } });
+  const sent = await call(`/api/admin/tickets/${ticket.id}/messages`, {
+    method: 'POST', cookie: adminCookie, body: { body: 'الراوتر محتاج تغيير' },
+  });
+  const msg = sent.body.messages.slice(-1)[0];
+
+  // الإدارة
+  const a1 = await call(`/api/admin/tickets/${ticket.id}/messages/${msg.id}/react`, { method: 'POST', cookie: adminCookie, body: { emoji: '👍' } });
+  assert.equal(a1.status, 200);
+  assert.equal(a1.body.messages.find((m) => m.id === msg.id).reactions.length, 1);
+
+  // الفني
+  const t1 = await call(`/api/tech/tickets/${ticket.id}/messages/${msg.id}/react`, { method: 'POST', cookie: techCookies.mahmoud, body: { emoji: '👍' } });
+  assert.equal(t1.body.messages.find((m) => m.id === msg.id).reactions.length, 2);
+
+  // العميل
+  const c1 = await call(`/api/public/tickets/${number}/messages/${msg.id}/react`, { method: 'POST', body: { emoji: '👍' } });
+  assert.equal(c1.body.messages.find((m) => m.id === msg.id).reactions.length, 3);
+
+  // نفس الشخص تاني = بيتشال
+  const a2 = await call(`/api/admin/tickets/${ticket.id}/messages/${msg.id}/react`, { method: 'POST', cookie: adminCookie, body: { emoji: '👍' } });
+  const after = a2.body.messages.find((m) => m.id === msg.id).reactions;
+  assert.equal(after.length, 2);
+  assert.ok(!after.some((r) => r.role === 'admin'));
+
+  // رسالة مش من البلاغ ده = 404
+  const bad = await call(`/api/admin/tickets/${ticket.id}/messages/999999/react`, { method: 'POST', cookie: adminCookie, body: { emoji: '👍' } });
+  assert.equal(bad.status, 404);
+});

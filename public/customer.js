@@ -2,6 +2,8 @@
 (function () {
   const { api, esc, fmtTime, PROBLEM, PROBLEM_ORDER, STATUS, chip, timeline, toast, chatThread, liveMessages } = window.FA;
   const $ = (id) => document.getElementById(id);
+  // العميل هو صاحب البلاغ: مفيش حساب، فالتفاعل بيتميّز بدور «customer».
+  function meOf() { return { role: 'customer', id: null }; }
   let live = null;
   let thread = [];
 
@@ -216,10 +218,11 @@
       ${timeline(ticket.events)}
       <div class="fa-chat-block">
         <p class="fa-label">محادثة البلاغ</p>
-        <div class="fa-chat" id="c-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل.', perspective: 'customer' })}</div>
+        <div class="fa-chat" id="c-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل.', perspective: 'customer', me: meOf() })}</div>
         ${ticket.status === 'fixed'
           ? '<p class="fa-note">البلاغ ده اتقفل. لو المشكلة رجعت، كلمنا على نفس الرقم أو ابعت بلاغ جديد.</p>'
-          : `<textarea class="fa-input" id="c-msg" rows="2" placeholder="اكتب رسالتك…"></textarea>
+          : `<div class="fa-reply-bar" id="c-reply-bar" hidden></div>
+        <textarea class="fa-input" id="c-msg" rows="2" placeholder="اكتب رسالتك…"></textarea>
         <div class="fa-row">
           <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="c-msg-send">ابعت</button>
           <span class="fa-hint" id="c-msg-hint"></span>
@@ -249,7 +252,7 @@
       onNew: (fresh) => {
         thread = thread.concat(fresh);
         const box = $('c-chat');
-        if (box) box.innerHTML = chatThread(thread, { empty: 'لسه مفيش رسايل.', perspective: 'customer' });
+        if (box) box.innerHTML = chatThread(thread, { empty: 'لسه مفيش رسايل.', perspective: 'customer', me: meOf() });
         if (fresh.some((m) => m.direction === 'out')) {
           // العميل بيسمع صوت خفيف + تنبيه لما الشغل يرد عليه، من غير ما يحدّث الصفحة.
           FA.play('chime');
@@ -268,15 +271,32 @@
     const box = $('c-msg');
     const hint = $('c-msg-hint');
     if (!btn || !box) return;
+    const replier = FA.makeReplier({ bar: $('c-reply-bar'), input: box });
+    async function reactTo(messageId) {
+      try {
+        const data = await api(`/api/public/tickets/${number}/messages/${messageId}/react`, { method: 'POST', body: { emoji: '👍' } });
+        thread = data.messages.slice();
+        const chat = $('c-chat');
+        if (chat) chat.innerHTML = chatThread(thread, { empty: 'لسه مفيش رسايل.', perspective: 'customer', me: meOf() });
+      } catch (e) { toast('التفاعل ماحصلش. جرب تاني.'); }
+    }
+    FA.wireChatActions($('c-chat'), {
+      onReact: (id) => reactTo(id),
+      onReply: (id) => {
+        const message = thread.find((m) => Number(m.id) === Number(id));
+        if (message) replier.set({ id: Number(message.id), body: message.body, author: message.authorName });
+      },
+    });
     async function send() {
       const body = box.value.trim();
       if (!body) { hint.textContent = 'اكتب رسالتك الأول.'; return; }
       btn.disabled = true;
       hint.textContent = 'بيتبعت…';
       try {
-        const data = await api(`/api/public/tickets/${number}/messages`, { method: 'POST', body: { body } });
+        const data = await api(`/api/public/tickets/${number}/messages`, { method: 'POST', body: { body, replyToId: replier.id() } });
         thread = data.messages.slice();
-        $('c-chat').innerHTML = chatThread(thread, { empty: 'لسه مفيش رسايل.', perspective: 'customer' });
+        replier.clear();
+        $('c-chat').innerHTML = chatThread(thread, { empty: 'لسه مفيش رسايل.', perspective: 'customer', me: meOf() });
         if (live) live.setLast(thread.slice(-1)[0] ? thread.slice(-1)[0].id : 0);
         box.value = '';
         hint.textContent = 'وصلت. هيرد عليك في أقرب وقت.';

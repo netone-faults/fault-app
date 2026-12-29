@@ -6,6 +6,11 @@
   let livePoll = null;
   let unreadTotal = null;
 
+  function meOf() {
+    const u = state.me && (state.me.user || state.me);
+    return { role: 'tech', id: u && u.id ? Number(u.id) : null };
+  }
+
   const state = { me: null, tickets: [], filter: 'open', detail: null, ring: localStorage.getItem('fa-ring') !== 'off', seen: new Set(), seeded: false, timer: null, sound: 'alarm', impersonating: false };
   const ring = () => FA.play(state.sound || 'alarm');
 
@@ -37,6 +42,7 @@
         method: 'POST', body: { role: 'tech', username: $('l-user').value.trim(), password: $('l-pass').value },
       });
       state.me = res;
+      try { const me = await api('/api/auth/me'); if (me.user) state.me = me.user; } catch (e) { /* ignore */ }
       await enterApp();
     } catch (err) {
       $('l-error').textContent = err.status === 401 ? 'اسم المستخدم أو الباسورد غلط.' : 'حصلت مشكلة. جرب تاني.';
@@ -321,7 +327,7 @@
         if (!state.detail || state.detail.id !== ticket.id) return;
         state.detail.messages = [...(state.detail.messages || []), ...fresh];
         const box = $('t-chat');
-        if (box) box.innerHTML = chatThread(state.detail.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.' });
+        if (box) box.innerHTML = chatThread(state.detail.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() });
         if (fresh.some((m) => m.direction === 'in')) {
           if (state.ring) ring();
           toast('رسالة جديدة من العميل.');
@@ -390,7 +396,8 @@
 
       <div class="fa-card">
         <p class="fa-label">محادثة البلاغ</p>
-        <div class="fa-chat" id="t-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.' })}</div>
+        <div class="fa-chat" id="t-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() })}</div>
+        <div class="fa-reply-bar" id="t-reply-bar" hidden></div>
         <textarea class="fa-input" id="t-msg" rows="2" placeholder="اكتب ردك للعميل…"></textarea>
         <div class="fa-row">
           <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="t-msg-send">إرسال للعميل</button>
@@ -416,6 +423,23 @@
       });
     });
 
+    const replier = FA.makeReplier({ bar: $('t-reply-bar'), input: $('t-msg') });
+    async function reactTo(messageId) {
+      try {
+        const data = await api(`/api/tech/tickets/${ticket.id}/messages/${messageId}/react`, { method: 'POST', body: { emoji: '👍' } });
+        state.detail.messages = data.messages;
+        const chat = $('t-chat');
+        if (chat) chat.innerHTML = chatThread(state.detail.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() });
+      } catch (e) { toast('التفاعل ماحصلش. جرب تاني.'); }
+    }
+    FA.wireChatActions($('t-chat'), {
+      onReact: (id) => reactTo(id),
+      onReply: (id) => {
+        const message = (state.detail.messages || []).find((m) => Number(m.id) === Number(id));
+        if (message) replier.set({ id: Number(message.id), body: message.body, author: message.authorName });
+      },
+    });
+
     async function sendChat() {
       const box = $('t-msg');
       const body = box.value.trim();
@@ -423,8 +447,9 @@
       const btn = $('t-msg-send');
       btn.disabled = true;
       try {
-        const data = await api(`/api/tech/tickets/${ticket.id}/messages`, { method: 'POST', body: { body } });
+        const data = await api(`/api/tech/tickets/${ticket.id}/messages`, { method: 'POST', body: { body, replyToId: replier.id() } });
         state.detail.messages = data.messages;
+        replier.clear();
         renderDetail(state.detail);
         // خلّي المؤقّت الحيّ يبدأ من آخر رسالة، عشان ردي ميتكررش.
         if (livePoll && data.messages && data.messages.length) livePoll.setLast(data.messages[data.messages.length - 1].id);

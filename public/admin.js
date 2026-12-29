@@ -4,6 +4,11 @@
   const { api, esc, fmtTime, timeAgo, PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER, chip, timeline, toast, chatThread, liveMessages } = FA;
   const $ = (id) => document.getElementById(id);
 
+  function meOf() {
+    const u = state.user && (state.user.user || state.user);
+    return { role: 'admin', id: u && u.id ? Number(u.id) : null };
+  }
+
   const state = {
     user: null, tickets: [], stats: null, filter: 'all', technicians: [],
     settings: null, detail: null, inbox: [], thread: null,
@@ -47,6 +52,8 @@
         body: { role: 'admin', username: $('l-user').value.trim(), password: $('l-pass').value },
       });
       state.user = res;
+      // رد الدخول مش فيه الـid، فبنجيبه من /auth/me عشان نعرف تفاعلنا على الرسايل.
+      try { const me = await api('/api/auth/me'); if (me.user) state.user = me.user; } catch (e) { /* ignore */ }
       await enterApp();
     } catch (err) {
       $('l-error').textContent = err.status === 401 ? 'اسم المستخدم أو الباسورد غلط.' : 'حصلت مشكلة. جرب تاني.';
@@ -212,7 +219,7 @@
         if (!state.detail || state.detail.id !== ticket.id) return;
         state.detail.messages = [...(state.detail.messages || []), ...fresh];
         const box = $('d-chat');
-        if (box) box.innerHTML = chatThread(state.detail.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.' });
+        if (box) box.innerHTML = chatThread(state.detail.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() });
         const inbound = fresh.filter((m) => m.direction === 'in');
         if (inbound.length) {
           if (state.ring) FA.play((state.settings && state.settings.sounds.owner) || 'alarm');
@@ -260,7 +267,8 @@
 
       <div class="fa-card">
         <p class="fa-label">محادثة البلاغ</p>
-        <div class="fa-chat" id="d-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.' })}</div>
+        <div class="fa-chat" id="d-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() })}</div>
+        <div class="fa-reply-bar" id="d-reply-bar" hidden></div>
         <textarea class="fa-input" id="d-msg" rows="2" placeholder="اكتب ردك للعميل…"></textarea>
         <div class="fa-row">
           <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="d-msg-send">إرسال للعميل</button>
@@ -300,6 +308,24 @@
         ${timeline(ticket.events, { audio: true })}
       </div>`;
 
+    // رد باقتباس + تفاعل على أي رسالة في الخيط.
+    const replier = FA.makeReplier({ bar: $('d-reply-bar'), input: $('d-msg') });
+    async function reactTo(messageId) {
+      try {
+        const data = await api(`/api/admin/tickets/${ticket.id}/messages/${messageId}/react`, { method: 'POST', body: { emoji: '👍' } });
+        state.detail.messages = data.messages;
+        const chat = $('d-chat');
+        if (chat) chat.innerHTML = chatThread(state.detail.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() });
+      } catch (e) { toast('التفاعل ماحصلش. جرب تاني.'); }
+    }
+    FA.wireChatActions($('d-chat'), {
+      onReact: (id) => reactTo(id),
+      onReply: (id) => {
+        const message = (state.detail.messages || []).find((m) => Number(m.id) === Number(id));
+        if (message) replier.set({ id: Number(message.id), body: message.body, author: message.authorName });
+      },
+    });
+
     async function sendReply() {
       const box = $('d-msg');
       const body = box.value.trim();
@@ -307,8 +333,9 @@
       const btn = $('d-msg-send');
       btn.disabled = true;
       try {
-        const data = await api(`/api/admin/tickets/${ticket.id}/messages`, { method: 'POST', body: { body } });
+        const data = await api(`/api/admin/tickets/${ticket.id}/messages`, { method: 'POST', body: { body, replyToId: replier.id() } });
         state.detail.messages = data.messages;
+        replier.clear();
         renderDetail(state.detail);
         // خلّي المؤقّت الحيّ يبدأ من آخر رسالة، عشان ردّي ميرجعش يتكرر في الخيط.
         if (state.live && data.messages && data.messages.length) state.live.setLast(data.messages[data.messages.length - 1].id);

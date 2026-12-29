@@ -174,31 +174,75 @@ async function addEvent(ticketId, event) {
 // direction: in = من العميل، out = من الشغل. channel: app | whatsapp | system.
 async function addMessage(ticketId, {
   direction, channel = 'app', authorType = 'customer', authorName = null,
-  body, waMessageId = null, attachmentId = null, client = null,
+  body, waMessageId = null, attachmentId = null, replyToId = null, client = null,
 }) {
   const text = String(body || '').trim();
   if (!text) return null;
   const run = client ? (q, params) => client.query(q, params) : (q, params) => db.q(q, params);
+  let parent = null;
+  if (replyToId) {
+    const row = await run('select id from ticket_messages where id = $1 and ticket_id = $2', [replyToId, ticketId]);
+    parent = row.rows && row.rows[0] ? Number(row.rows[0].id) : null;
+  }
   const r = await run(
-    `insert into ticket_messages (ticket_id, direction, channel, author_type, author_name, body, wa_message_id, attachment_id)
-     values ($1, $2, $3, $4, $5, $6, $7, $8)
+    `insert into ticket_messages (ticket_id, direction, channel, author_type, author_name, body, wa_message_id, attachment_id, reply_to_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      on conflict do nothing
      returning *`,
-    [ticketId, direction, channel, authorType, authorName, text, waMessageId, attachmentId]
+    [ticketId, direction, channel, authorType, authorName, text, waMessageId, attachmentId, parent]
   );
   await run('update tickets set updated_at = now() where id = $1', [ticketId]);
   return r.rows[0] || null;
 }
 
 async function listMessages(ticketId, { after = 0 } = {}) {
-  return db.many(
-    `select m.*, a.kind as attachment_kind, a.mime as attachment_mime
+  const rows = await db.many(
+    `select m.*, a.kind as attachment_kind, a.mime as attachment_mime,
+            r.body as reply_body, r.author_name as reply_author
        from ticket_messages m
        left join attachments a on a.id = m.attachment_id
+       left join ticket_messages r on r.id = m.reply_to_id
       where m.ticket_id = $1 and m.id > $2
       order by m.created_at asc, m.id asc`,
     [ticketId, Number(after) || 0]
   );
+  if (!rows.length) return rows;
+  const reactions = await db.many(
+    `select message_id, actor_role, actor_id, emoji from message_reactions where message_id = any($1::bigint[])`,
+    [rows.map((r) => Number(r.id))]
+  );
+  const byMessage = new Map();
+  reactions.forEach((r) => {
+    const key = Number(r.message_id);
+    if (!byMessage.has(key)) byMessage.set(key, []);
+    byMessage.get(key).push({ role: r.actor_role, actorId: Number(r.actor_id), emoji: r.emoji });
+  });
+  rows.forEach((r) => { r.reactions = byMessage.get(Number(r.id)) || []; });
+  return rows;
+}
+
+// تفاعل واحد لكل شخص على كل رسالة: نفس الرمز تاني = بيتشال، رمز مختلف = بيتبدل.
+async function toggleReaction(ticketId, messageId, { role, actorId, emoji = '👍' }) {
+  const msg = await db.one('select id from ticket_messages where id = $1 and ticket_id = $2', [Number(messageId), ticketId]);
+  if (!msg) return { ok: false, reason: 'not_found' };
+  const existing = await db.one(
+    'select id, emoji from message_reactions where message_id = $1 and actor_role = $2 and actor_id = $3',
+    [Number(messageId), role, actorId]
+  );
+  if (existing && existing.emoji === emoji) {
+    await db.q('delete from message_reactions where id = $1', [existing.id]);
+    return { ok: true, removed: true };
+  }
+  if (existing) {
+    await db.q('update message_reactions set emoji = $2 where id = $1', [existing.id, emoji]);
+    return { ok: true, changed: true };
+  }
+  await db.q(
+    `insert into message_reactions (message_id, actor_role, actor_id, emoji) values ($1, $2, $3, $4)
+     on conflict (message_id, actor_role, actor_id) do update set emoji = excluded.emoji`,
+    [Number(messageId), role, actorId, emoji]
+  );
+  return { ok: true, added: true };
 }
 
 // العميل فتح صفحة المتابعة → رسايل الإدارة تبقى مقروءة عنده.
@@ -224,6 +268,10 @@ function serializeMessage(m) {
     attachment: m.attachment_id
       ? { id: Number(m.attachment_id), kind: m.attachment_kind, mime: m.attachment_mime }
       : null,
+    replyTo: m.reply_body
+      ? { id: Number(m.reply_to_id), body: String(m.reply_body).slice(0, 120), author: m.reply_author || null }
+      : null,
+    reactions: (m.reactions || []).map((r) => ({ role: r.role, actorId: r.actorId, emoji: r.emoji })),
   };
 }
 
@@ -416,4 +464,5 @@ module.exports = {
   getTicketByNumber, getTicketById, ticketWithDetails,
   addMessage, listMessages, markMessagesRead, serializeMessage,
   serializeTicket, serializePublicTicket, changeStatus, assignTicket, listTickets,
+  toggleReaction,
 };
