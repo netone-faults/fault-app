@@ -889,7 +889,7 @@ router.delete('/admin/admins/:id', wrap(async (req, res) => {
 // سجل حركة الإدارة — اللي بيظهر في الإعدادات، ومين عمل إيه على أي بلاغ.
 router.get('/admin/activity', wrap(async (req, res) => {
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
-  const rows = await domain.listActivity({ limit });
+  const rows = await domain.listActivityAll({ limit });
   res.json({ activity: domain.serializeActivity(rows) });
 }));
 

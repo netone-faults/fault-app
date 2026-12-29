@@ -167,6 +167,10 @@ const ACTIVITY_LABEL = {
   edit: 'عدّل بيانات البلاغ',
   admin_added: 'ضاف أدمن',
   admin_removed: 'شال أدمن',
+  tech_status: 'الفني غيّر حالة البلاغ',
+  tech_note: 'الفني كتب ملاحظة',
+  tech_audio: 'الفني سجّل صوت',
+  tech_act: 'الفني حرّك البلاغ',
 };
 
 async function logActivity({ adminId = null, adminName, ticketId = null, ticketNumber = null, action, detail = null }) {
@@ -209,6 +213,37 @@ async function listActivity({ limit = 50, ticketId = null } = {}) {
   return db.many('select * from admin_activity order by created_at desc, id desc limit $1', [limit]);
 }
 
+// سجل الحركة للكل: الإدارة والفنيين مع بعض، الأحدث الأول.
+async function listActivityAll({ limit = 60 } = {}) {
+  const adminRows = await db.many(
+    'select * from admin_activity order by created_at desc, id desc limit $1', [limit]
+  );
+  const techRows = await db.many(
+    `select e.id, e.type, e.status, e.body, e.actor_name, e.created_at, t.number
+       from ticket_events e join tickets t on t.id = e.ticket_id
+      where e.actor_type = 'technician'
+      order by e.created_at desc, e.id desc limit $1`, [limit]
+  );
+  const techAction = (r) => (r.type === 'status' ? 'tech_status'
+    : r.type === 'note' ? 'tech_note'
+    : r.type === 'audio' ? 'tech_audio' : 'tech_act');
+  const merged = [
+    ...adminRows.map((r) => ({ ...r, role: 'admin' })),
+    ...techRows.map((r) => ({
+      id: r.id,
+      admin_name: r.actor_name || 'فني',
+      action: techAction(r),
+      detail: r.type === 'status' ? (STATUS_LABEL[r.status] || r.status || null) : (r.body || null),
+      ticket_id: null,
+      ticket_number: r.number,
+      created_at: r.created_at,
+      role: 'tech',
+    })),
+  ];
+  merged.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  return merged.slice(0, limit);
+}
+
 function serializeActivity(rows = []) {
   return rows.map((r) => ({
     id: Number(r.id),
@@ -218,6 +253,7 @@ function serializeActivity(rows = []) {
     detail: r.detail || null,
     ticketId: r.ticket_id ? Number(r.ticket_id) : null,
     ticketNumber: r.ticket_number == null ? null : Number(r.ticket_number),
+    role: r.role || 'admin',
     at: r.created_at,
   }));
 }
@@ -736,7 +772,7 @@ module.exports = {
   ACTIVITY_LABEL, logActivity, logOpened, listActivity, serializeActivity,
   createTicket, addEvent, addAttachment, addNotification,
   getTicketByNumber, getTicketById, ticketWithDetails, findOpenTicketByPhone, buildHistory,
-  addMessage, listMessages, markMessagesRead, serializeMessage,
+  addMessage, listMessages, markMessagesRead, serializeMessage, listActivityAll,
   serializeTicket, serializePublicTicket, changeStatus, assignTicket, listTickets,
   toggleReaction, listReactions, serializeReactions,
 };

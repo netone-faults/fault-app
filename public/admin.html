@@ -69,6 +69,7 @@
         <button data-tab="tickets" aria-current="page">البلاغات</button>
         <button data-tab="inbox">رسايل تانية <span class="fa-chip fa-chip-new" id="inbox-badge" hidden>0</span></button>
         <button data-tab="team">الفريق</button>
+        <button data-tab="activity">الحركات</button>
         <button data-tab="settings">الإعدادات</button>
       </nav>
     </div>
@@ -173,6 +174,18 @@
       </div>
     </section>
 
+    <!-- الحركات: مين عمل إيه وامتى (إدارة وفنيين) -->
+    <section id="tab-activity" hidden>
+      <div class="fa-section">
+        <div class="fa-section-head">
+          <h2>سجل الحركة</h2>
+          <button class="fa-btn fa-btn-sm" data-variant="ghost" id="activity-refresh">تحديث</button>
+        </div>
+        <p class="lead">مين فتح بلاغ، ومين بعته لفني، ومين رد أو قفل، والفني عمل إيه — بالاسم والوقت.</p>
+        <div class="fa-card" id="activity-list"></div>
+      </div>
+    </section>
+
     <!-- الإعدادات -->
     <section id="tab-settings" hidden>
 
@@ -222,16 +235,6 @@
             <button class="fa-btn" data-variant="primary" id="add-admin">ضيف الأدمن</button>
           </div>
         </div>
-      </div>
-
-      <!-- سجل الحركة: مين عمل إيه وامتى -->
-      <div class="fa-section">
-        <div class="fa-section-head">
-          <h2>سجل الحركة</h2>
-          <button class="fa-btn fa-btn-sm" data-variant="ghost" id="activity-refresh">تحديث</button>
-        </div>
-        <p class="lead">مين فتح بلاغ، ومين بعته لفني، ومين رد أو قفل — بالاسم والوقت.</p>
-        <div class="fa-card" id="activity-list"></div>
       </div>
 
       <div class="fa-section">

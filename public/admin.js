@@ -1350,7 +1350,7 @@
 
   // ---------------- سجل حركة الإدارة ----------------
   async function loadActivity() {
-    const data = await api('/api/admin/activity?limit=40');
+    const data = await api('/api/admin/activity?limit=60');
     state.activity = data.activity || [];
     renderActivity();
   }
@@ -1359,12 +1359,12 @@
     const box = $('activity-list');
     const rows = state.activity || [];
     if (!rows.length) {
-      box.innerHTML = '<p class="fa-empty">لسه مفيش حركة من الإدارة.</p>';
+      box.innerHTML = '<p class="fa-empty">لسه مفيش حركة.</p>';
       return;
     }
     box.innerHTML = `<ul class="fa-timeline">${rows.map((a) => `
       <li class="fa-tl-item">
-        <span class="fa-tl-status">${esc(a.adminName)}</span>
+        <span class="fa-tl-status">${esc(a.adminName)}${a.role === 'tech' ? ' <span class="fa-chip">فني</span>' : ''}</span>
         <span class="fa-tl-time">${esc(a.label)}${a.ticketNumber ? ` · بلاغ ${esc(a.ticketNumber)}` : ''} · ${esc(timeShort(a.at))}</span>
         ${a.detail ? `<span class="fa-tl-body">${esc(a.detail)}</span>` : ''}
       </li>`).join('')}</ul>`;
@@ -1375,7 +1375,7 @@
   });
 
   // ---------------- تابات ----------------
-  const TABS = ['tickets', 'inbox', 'team', 'settings'];
+  const TABS = ['tickets', 'inbox', 'team', 'activity', 'settings'];
   function showTab(name) {
     stopLive();
     TABS.forEach((tab) => { $(`tab-${tab}`).hidden = tab !== name; });
@@ -1388,10 +1388,10 @@
     if (name === 'tickets') loadTickets(true).catch(() => {});
     if (name === 'inbox') loadInbox(false).catch(() => {});
     if (name === 'team') loadTeam().catch(() => {});
+    if (name === 'activity') loadActivity().catch(() => {});
     if (name === 'settings') {
       loadSettings().catch(() => {});
       loadAdmins().catch(() => {});
-      loadActivity().catch(() => {});
     }
   }
   document.querySelectorAll('.fa-nav [data-tab]').forEach((btn) => {
