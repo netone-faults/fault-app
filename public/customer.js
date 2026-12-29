@@ -1,11 +1,13 @@
 'use strict';
 (function () {
-  const { api, esc, fmtTime, PROBLEM, PROBLEM_ORDER, STATUS, chip, timeline, toast, chatThread, liveMessages } = window.FA;
+  const { api, esc, fmtTime, timeAgo, PROBLEM, PROBLEM_ORDER, STATUS, chip, timeline, toast, chatThread, liveMessages } = window.FA;
   const $ = (id) => document.getElementById(id);
   // العميل هو صاحب البلاغ: مفيش حساب، فالتفاعل بيتميّز بدور «customer».
   function meOf() { return { role: 'customer', id: null }; }
   let live = null;
   let thread = [];
+  // البلاغ المفتوح اللي العميل اتصدم بيه وهو بيبعت بلاغ جديد.
+  let lastOpen = null;
 
   // ---------- التابات ----------
   function showTab(name) {
@@ -105,14 +107,44 @@
   }
 
   const submitBtn = $('submit-report');
-  submitBtn.addEventListener('click', async () => {
+
+  // حالات البلاغ المفتوح بكلام العميل، مش بكلام لوحة الإدارة.
+  const OPEN_STATE = {
+    new: 'لسه مفتوح ومحدش بدأ فيه.',
+    dispatched: 'تم إرساله للفني.',
+    working: 'جاري العمل عليه.',
+  };
+
+  // العميل عنده بلاغ لسه مفتوح على نفس الرقم: بنوريه البلاغ بدل ما يتعمل واحد مكرر.
+  function showExisting(ticket, phone) {
+    lastOpen = ticket;
+    // بنحفظ رقمه ورقم الموبايل على الجهاز، عشان صفحة المتابعة تشغّل الإشعارات
+    // على البلاغ ده من غير ما يكتب الرقم تاني.
+    rememberNumber(ticket.number);
+    try { localStorage.setItem('fa-phone-' + ticket.number, phone); } catch (e) { /* ignore */ }
+    $('existing-number').textContent = String(ticket.number);
+    $('existing-chip').innerHTML = chip(ticket.status);
+    $('existing-state').textContent = OPEN_STATE[ticket.status] || 'لسه مفتوح.';
+    $('existing-when').textContent = ticket.createdAt
+      ? `اتبلّغت بيه ${fmtTime(ticket.createdAt)} (${timeAgo(ticket.createdAt)}).`
+      : '';
+    $('existing-problem').textContent = ticket.problemLabel ? `نوع العطل: ${ticket.problemLabel}` : '';
+    $('existing-confirm').hidden = true;
+    $('report-form-wrap').hidden = true;
+    $('report-done').hidden = true;
+    $('report-existing').hidden = false;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  // «دي مشكلة تانية»: خطوة تأكيد صغيرة، وبعدها البلاغ بيتبعت مع force.
+  async function sendReport({ force = false } = {}) {
     clearErrors();
     if (!validate()) return;
+    const phoneEntered = $('f-phone').value.trim();
     const alertsOn = await askForAlerts();
     submitBtn.disabled = true;
     submitBtn.textContent = 'بيبعت…';
     try {
-      const phoneEntered = $('f-phone').value.trim();
       const result = await api('/api/public/tickets', {
         method: 'POST',
         body: {
@@ -122,6 +154,7 @@
           problem,
           note: $('f-note').value.trim(),
           photo,
+          force,
         },
       });
       rememberNumber(result.number);
@@ -129,7 +162,10 @@
       if (alertsOn) FA.subscribeTicketPush({ number: result.number, phone: phoneEntered }).catch(() => {});
       showDone(result.number, result.reply, alertsOn);
     } catch (err) {
-      if (err.data && err.data.errors) {
+      if (err.status === 409 && err.data && err.data.ticket) {
+        // عنده بلاغ لسه مفتوح: مفيش بلاغ جديد، وبنوريه اللي عنده.
+        showExisting(err.data.ticket, phoneEntered);
+      } else if (err.data && err.data.errors) {
         Object.keys(err.data.errors).forEach((field) => setError(field, err.data.errors[field]));
       } else if (err.status === 429) {
         toast('حاولت كتير في وقت قصير. استنى شوية وجرب تاني.');
@@ -140,6 +176,29 @@
       submitBtn.disabled = false;
       submitBtn.textContent = 'ابعت البلاغ';
     }
+  }
+
+  submitBtn.addEventListener('click', () => sendReport());
+
+  // تابع البلاغ اللي عنده: بنفتح صفحة المتابعة على رقمه على طول.
+  $('existing-follow').addEventListener('click', () => {
+    if (!lastOpen) return;
+    $('t-number').value = String(lastOpen.number);
+    location.hash = '#track';
+    lookup();
+  });
+
+  $('existing-new').addEventListener('click', () => {
+    $('existing-confirm').hidden = false;
+  });
+  $('existing-confirm-no').addEventListener('click', () => {
+    $('existing-confirm').hidden = true;
+  });
+  $('existing-confirm-yes').addEventListener('click', () => {
+    $('existing-confirm').hidden = true;
+    $('report-existing').hidden = true;
+    $('report-form-wrap').hidden = false;
+    sendReport({ force: true });
   });
 
   function showDone(number, reply, alertsOn) {
@@ -161,6 +220,7 @@
       alertsEl.hidden = false;
     }
     $('report-form-wrap').hidden = true;
+    $('report-existing').hidden = true;
     $('report-done').hidden = false;
     $('done-track').onclick = () => {
       $('t-number').value = String(number);
@@ -172,6 +232,8 @@
 
   $('done-again').addEventListener('click', () => {
     $('report-done').hidden = true;
+    $('report-existing').hidden = true;
+    lastOpen = null;
     $('report-form-wrap').hidden = false;
     ['f-name', 'f-phone', 'f-line', 'f-note'].forEach((id) => { $(id).value = ''; });
     problem = null;

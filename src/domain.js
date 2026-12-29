@@ -470,7 +470,87 @@ async function ticketWithDetails(id) {
   // أونلاين / أوفلاين الفني المسؤول بتيجي مع تفاصيل البلاغ، فكارت «الفني المسؤول»
   // بيعرضها من غير طلب تاني.
   if (tech) tech.presence = await presence.forTechnician(tech.id);
-  return { ticket, events, technician: tech };
+  // المحادثة بتيجي مع التفاصيل عشان السجل يقرا منها حركة «فتح البلاغ» بتاعة الفني.
+  const messages = await listMessages(id);
+  return { ticket, events, technician: tech, messages };
+}
+
+// ===== سجل البلاغ =====
+// كل سطر: الوقت، اللي حصل، ومين عمله. المصدر الأساسي أحداث البلاغ (ticket_events)،
+// ومعاها سطر «فتح البلاغ» اللي الفني بيسيبه في المحادثة — الحركة دي مش بتتسجل كحدث
+// (اتسجلت زمان كرسالة بس)، فبناخدها من الرسايل عشان البلاغات القديمة يبقى سجلها كامل.
+// مفيش حدث بيتشال ولا بيتعدّل، فالسجل بيفضل موجود بعد ما البلاغ يتقفل.
+const HISTORY_EVENT_LABEL = {
+  created: 'اتفتح البلاغ',
+  assign: 'اتبعت للفني',
+  note: 'ملاحظة',
+  audio: 'تسجيل صوتي',
+  photo: 'صورة',
+  whatsapp: 'رسالة واتساب',
+};
+
+const HISTORY_STATUS_LABEL = {
+  new: 'رجع جديد',
+  dispatched: 'اتبعت للفني',
+  working: 'بدأ الشغل',
+  fixed: 'اتقفل — تم الإصلاح',
+};
+
+const HISTORY_MESSAGE_LABEL = { tech_opened: 'فتح البلاغ' };
+
+function buildHistory(events = [], messages = []) {
+  const rows = [];
+  (events || []).forEach((e) => {
+    let label;
+    let tone = null;
+    if (e.type === 'status') {
+      label = HISTORY_STATUS_LABEL[e.status] || STATUS_LABEL[e.status] || 'تغيير الحالة';
+      tone = e.status || null;
+    } else {
+      label = HISTORY_EVENT_LABEL[e.type] || 'تحديث';
+      tone = e.type === 'created' ? 'new' : (e.type === 'assign' ? 'dispatched' : null);
+    }
+    rows.push({
+      at: e.created_at,
+      kind: e.type,
+      status: e.status || null,
+      tone,
+      label,
+      who: e.actor_name || null,
+      note: e.body && e.body !== label ? e.body : null,
+      attachment: e.attachment_id ? { id: Number(e.attachment_id), kind: e.attachment_kind || null } : null,
+    });
+  });
+  (messages || []).forEach((m) => {
+    const label = HISTORY_MESSAGE_LABEL[m.kind];
+    if (!label) return;
+    rows.push({
+      at: m.created_at,
+      kind: m.kind,
+      status: null,
+      tone: 'opened',
+      label,
+      who: m.author_name || null,
+      note: null,
+      attachment: null,
+    });
+  });
+  rows.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+  return rows;
+}
+
+// أحدث بلاغ لسه مفتوح على نفس رقم الموبايل (أي حاجة غير «تم الإصلاح»).
+// العميل اللي بيبلّغ تاني وهو عنده بلاغ مفتوح بيشوف البلاغ ده بدل ما يتعمل واحد مكرر.
+async function findOpenTicketByPhone(phone) {
+  const intl = normalizePhone(phone);
+  if (!intl) return null;
+  return db.one(
+    `select t.*, tech.name as technician_name
+       from tickets t left join technicians tech on tech.id = t.technician_id
+      where t.phone = $1 and t.status <> 'fixed'
+      order by t.created_at desc limit 1`,
+    [intl]
+  );
 }
 
 function serializeTicket(ticket, events = [], technician = null, messages = []) {
@@ -495,6 +575,8 @@ function serializeTicket(ticket, events = [], technician = null, messages = []) 
       presence: technician.presence || null,
     } : null,
     messages: messages.map(serializeMessage),
+    // سجل البلاغ كامل بتاريخه ووقته — بيفضل موجود بعد القفل.
+    history: buildHistory(events, messages),
     events: events.map((e) => ({
       id: Number(e.id),
       type: e.type,
@@ -605,11 +687,22 @@ async function assignTicket(ticketId, technicianId, { actorId, actorName }) {
   });
 }
 
-async function listTickets({ status = null, technicianId = null, limit = 100 } = {}) {
+async function listTickets({ status = null, technicianId = null, limit = 100, q = null } = {}) {
   const params = [];
   const where = [];
   if (status && status !== 'all') { params.push(status); where.push(`t.status = $${params.length}`); }
   if (technicianId) { params.push(technicianId); where.push(`t.technician_id = $${params.length}`); }
+  // بحث برقم البلاغ أو اسم العميل أو رقم الموبايل — عشان البلاغات القديمة تتفتح
+  // بالسجل بتاعها من غير ما تلف في القايمة كلها.
+  const term = String(q || '').trim();
+  if (term) {
+    params.push(`%${term}%`);
+    const like = `$${params.length}`;
+    params.push(term.replace(/[^0-9]/g, ''));
+    const digits = `$${params.length}`;
+    where.push(`(t.number::text like ${like} or t.name ilike ${like}
+      or (length(${digits}) > 2 and (t.phone like '%' || ${digits} || '%' or t.line_no like ${like})))`);
+  }
   params.push(limit);
   const rows = await db.many(
     `select t.*, tech.name as technician_name, tech.phone as technician_phone
@@ -633,7 +726,7 @@ module.exports = {
   listAdmins, addAdmin, updateAdmin, removeAdmin,
   ACTIVITY_LABEL, logActivity, logOpened, listActivity, serializeActivity,
   createTicket, addEvent, addAttachment, addNotification,
-  getTicketByNumber, getTicketById, ticketWithDetails,
+  getTicketByNumber, getTicketById, ticketWithDetails, findOpenTicketByPhone, buildHistory,
   addMessage, listMessages, markMessagesRead, serializeMessage,
   serializeTicket, serializePublicTicket, changeStatus, assignTicket, listTickets,
   toggleReaction, listReactions, serializeReactions,

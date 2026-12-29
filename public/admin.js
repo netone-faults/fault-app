@@ -1,7 +1,7 @@
 'use strict';
 (function () {
   const FA = window.FA;
-  const { api, esc, fmtTime, timeAgo, PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER, chip, timeline, toast, chatThread, liveMessages, presenceBadge, presenceHint } = FA;
+  const { api, esc, fmtTime, timeAgo, PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER, chip, timeline, historyList, toast, chatThread, liveMessages, presenceBadge, presenceHint } = FA;
   const $ = (id) => document.getElementById(id);
 
   function meOf() {
@@ -10,7 +10,7 @@
   }
 
   const state = {
-    user: null, tickets: [], stats: null, filter: 'all', technicians: [],
+    user: null, tickets: [], stats: null, filter: 'all', q: '', technicians: [],
     admins: [], activity: [], settings: null, detail: null, inbox: [], thread: null,
     seen: new Set(), seeded: false, ring: localStorage.getItem('fa-ring') !== 'off',
     alertTicket: null, timer: null, live: null,
@@ -91,6 +91,11 @@
         if (techStatus && payload.ticketId && state.detail && Number(state.detail.id) === Number(payload.ticketId)) {
           paintStatus(techStatus);
         }
+        // سطر جديد في سجل البلاغ (فتح/بدأ/قفل) — يتحدّث في مكانه من غير ريفريش.
+        if (payload.kind && payload.kind.indexOf('tech_') === 0
+          && payload.ticketId && state.detail && Number(state.detail.id) === Number(payload.ticketId)) {
+          refreshHistory();
+        }
         loadTickets(true);
         loadInbox(true);
       }
@@ -169,7 +174,17 @@
       `<button type="button" class="fa-filter" data-filter="${key}" aria-pressed="${state.filter === key}">${esc(label)}</button>`
     ).join('');
     $('filters').querySelectorAll('[data-filter]').forEach((btn) => {
-      btn.addEventListener('click', () => { state.filter = btn.dataset.filter; renderFilters(); loadTickets(); });
+      btn.addEventListener('click', () => {
+        state.filter = btn.dataset.filter;
+        // اختيار حالة بيلغي البحث، عشان الفلتر يشتغل زي ما هو مكتوب.
+        if (state.q) {
+          state.q = '';
+          $('ticket-search').value = '';
+          $('search-note').hidden = true;
+        }
+        renderFilters();
+        loadTickets();
+      });
     });
   }
 
@@ -184,14 +199,16 @@
   function renderList() {
     const box = $('ticket-list');
     if (!state.tickets.length) {
-      box.innerHTML = '<p class="fa-empty">مفيش بلاغات في الحالة دي.</p>';
+      box.innerHTML = state.q
+        ? '<p class="fa-empty">مفيش بلاغ بالبحث ده. جرّب رقم البلاغ نفسه أو جزء من الاسم.</p>'
+        : '<p class="fa-empty">مفيش بلاغات في الحالة دي.</p>';
       return;
     }
     box.innerHTML = `<div class="fa-list">${state.tickets.map((t) => `
       <button type="button" class="fa-item is-${esc(t.status)}" data-id="${t.id}">
         <span class="fa-item-main">
           <span class="fa-item-title">بلاغ ${esc(t.number)} · ${esc(t.name)}</span>
-          <span class="fa-item-meta">${esc(t.problemLabel)} · ${esc(fmtTime(t.createdAt))}${t.technicianName ? ` · ${esc(t.technicianName)}` : ''}${t.source === 'whatsapp' ? ' · واتساب' : ''}</span>
+          <span class="fa-item-meta">${esc(t.problemLabel)} · ${esc(fmtTime(t.createdAt))}${t.technicianName ? ` · ${esc(t.technicianName)}` : ''}${t.source === 'whatsapp' ? ' · واتساب' : ''}${t.status === 'fixed' && t.closedAt ? ` · اتقفل ${esc(fmtTime(t.closedAt))}` : ''}</span>
         </span>
         ${chip(t.status)}
       </button>`).join('')}</div>`;
@@ -201,7 +218,10 @@
   }
 
   async function loadTickets(silent) {
-    const data = await api(`/api/admin/tickets?status=${encodeURIComponent(state.filter)}`);
+    // وقت البحث بندوّر في كل الحالات، عشان بلاغ قديم مقفول يطلع بالرقم بتاعه.
+    const status = state.q ? 'all' : state.filter;
+    const qs = `status=${encodeURIComponent(status)}${state.q ? `&q=${encodeURIComponent(state.q)}` : ''}`;
+    const data = await api(`/api/admin/tickets?${qs}`);
     state.tickets = data.tickets;
     state.stats = data.stats;
     renderFilters();
@@ -238,6 +258,18 @@
   });
   $('new-banner-stop').addEventListener('click', () => { FA.stop(); $('new-banner').hidden = true; });
   $('refresh').addEventListener('click', () => loadTickets().catch(() => toast('التحديث ماجاش. جرب تاني.')));
+
+  // البحث: برقم البلاغ أو الاسم أو الموبايل — والبلاغ القديم المقفول بيتفتح بسجله.
+  let searchTimer = null;
+  $('ticket-search').addEventListener('input', () => {
+    const value = $('ticket-search').value.trim();
+    $('search-note').hidden = !value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      state.q = value;
+      loadTickets(true).catch(() => toast('البحث ماجاش. جرب تاني.'));
+    }, 250);
+  });
   $('back-to-list').addEventListener('click', () => {
     FA.stop();
     stopLive();
@@ -281,6 +313,8 @@
         if (!state.detail || state.detail.id !== ticket.id) return;
         state.detail.messages = [...(state.detail.messages || []), ...fresh];
         paintChat();
+        // حركة الفني بتيجي كرسالة في الخيط، وبتضيف سطر في السجل — فبنجيب السجل الجديد.
+        if (fresh.some((m) => String(m.kind || '').indexOf('tech_') === 0)) refreshHistory();
         const inbound = fresh.filter((m) => m.direction === 'in');
         if (inbound.length) {
           if (state.ring) FA.play((state.settings && state.settings.sounds.owner) || 'alarm');
@@ -310,6 +344,30 @@
         toast(n === 1 ? 'وصلت رسالة وانت مش على الصفحة.' : `وصل ${n} رسايل وانت مش على الصفحة.`);
       },
     });
+  }
+
+  // سجل البلاغ بيتحدّث في مكانه لما حركة جديدة توصل (فتح/بدأ الشغل/قفل)
+  // من غير ما الصفحة كلها تترسم تاني، عشان اللي بيكتب رد ميتلغيش كلامه.
+  async function refreshHistory() {
+    if (!state.detail) return;
+    const id = state.detail.id;
+    try {
+      const data = await api(`/api/admin/tickets/${id}`);
+      if (!state.detail || Number(state.detail.id) !== Number(id)) return;
+      const statusChanged = state.detail.status !== data.ticket.status;
+      state.detail.status = data.ticket.status;
+      state.detail.events = data.ticket.events;
+      state.detail.history = data.ticket.history || [];
+      if (statusChanged) paintStatus(data.ticket.status);
+      const box = $('d-history');
+      if (box) box.innerHTML = historyList(state.detail.history);
+      const hint = $('d-history-hint');
+      if (hint) {
+        hint.textContent = state.detail.status === 'fixed'
+          ? 'البلاغ مقفول، والسجل محفوظ بتاريخه ووقته.'
+          : 'كل حركة على البلاغ بتاريخها ووقتها، ومين عملها.';
+      }
+    } catch (e) { /* السجل هيتحدّث مع أول فتح للبلاغ */ }
   }
 
   // حركة الإدارة على البلاغ (مين فتح، مين بعت، مين رد) بتتعرض بين الرسايل.
@@ -459,9 +517,14 @@
         <div id="d-rec"></div>
       </div>
 
-      <div class="fa-card">
+      <div class="fa-card" id="d-history-card">
         <p class="fa-label">سجل البلاغ</p>
-        ${timeline(ticket.events, { audio: true })}
+        <p class="fa-hint" id="d-history-hint">${ticket.status === 'fixed'
+          ? 'البلاغ مقفول، والسجل محفوظ بتاريخه ووقته.'
+          : 'كل حركة على البلاغ بتاريخها ووقتها، ومين عملها.'}</p>
+        <div id="d-history">${Array.isArray(ticket.history) && ticket.history.length
+          ? historyList(ticket.history)
+          : (Array.isArray(ticket.history) ? historyList([]) : timeline(ticket.events, { audio: true }))}</div>
       </div>`;
 
     // رد باقتباس + تفاعل على أي رسالة في الخيط.

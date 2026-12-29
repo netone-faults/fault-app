@@ -98,6 +98,27 @@ router.post('/public/tickets', wrap(async (req, res) => {
   if (!['outage', 'slow', 'router', 'other'].includes(problem)) errors.problem = 'اختار نوع العطل.';
   if (Object.keys(errors).length) return res.status(400).json({ error: 'validation', errors });
 
+  // العميل اللي عنده بلاغ لسه مفتوح (أو جاري العمل عليه) مبيتعملوش بلاغ مكرر:
+  // بنوريه البلاغ اللي موجود برقمه وحالته ووقت ما بلّغ، وهو بيختار يتابعه
+  // أو يقول إن دي مشكلة تانية (force) فيتعمل بلاغ جديد عادي.
+  if (req.body?.force !== true) {
+    const open = await domain.findOpenTicketByPhone(phone);
+    if (open) {
+      return res.status(409).json({
+        error: 'open_ticket',
+        ticket: {
+          number: open.number,
+          status: open.status,
+          statusLabel: domain.STATUS_LABEL[open.status] || open.status,
+          problem: open.problem,
+          problemLabel: domain.PROBLEM_LABEL[open.problem] || domain.PROBLEM_LABEL.other,
+          createdAt: open.created_at,
+          technicianName: open.technician_name || null,
+        },
+      });
+    }
+  }
+
   const ticket = await domain.createTicket({
     name: String(name).trim(), phone, line: String(line).trim(), problem,
     note: String(note || '').trim() || null, source: 'web', actorType: 'customer',
@@ -347,7 +368,8 @@ router.get('/public/tickets/:number/messages', wrap(async (req, res) => {
 }));
 
 router.get('/admin/tickets', wrap(async (req, res) => {
-  const tickets = await domain.listTickets({ status: req.query.status || 'all' });
+  const q = String(req.query.q || '').trim().slice(0, 40);
+  const tickets = await domain.listTickets({ status: req.query.status || 'all', q: q || null });
   const statsRows = await db.many('select status, count(*)::int as n from tickets group by status');
   const stats = { new: 0, dispatched: 0, working: 0, fixed: 0, total: 0 };
   for (const row of statsRows) { stats[row.status] = row.n; stats.total += row.n; }
@@ -436,7 +458,7 @@ router.patch('/admin/tickets/:id', wrap(async (req, res) => {
     action: 'edit', detail: 'عدّل بيانات البلاغ',
   });
   const data = await domain.ticketWithDetails(ticket.id);
-  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
 }));
 
 router.post('/admin/tickets/:id/assign', wrap(async (req, res) => {
@@ -451,7 +473,7 @@ router.post('/admin/tickets/:id/assign', wrap(async (req, res) => {
   });
   wa.notifyAssigned(result.ticket, result.technician).catch(() => {});
   const data = await domain.ticketWithDetails(result.ticket.id);
-  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
 }));
 
 // ================= رنة الفني من الإدارة =================
@@ -515,7 +537,7 @@ router.post('/admin/tickets/:id/ring', wrap(async (req, res) => {
   push.notifyPending();
 
   const data = await domain.ticketWithDetails(ticket.id);
-  const payload = domain.serializeTicket(data.ticket, data.events, data.technician);
+  const payload = domain.serializeTicket(data.ticket, data.events, data.technician, data.messages);
   payload.ring = await latestRing(ticket.id);
   res.status(201).json({ ok: true, ring: { id: Number(ring.id), technician: tech.name }, ticket: payload });
 }));
@@ -535,7 +557,7 @@ router.post('/admin/tickets/:id/status', wrap(async (req, res) => {
   });
   if (status === 'fixed') wa.notifyFixed(updated).catch(() => {});
   const data = await domain.ticketWithDetails(updated.id);
-  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
 }));
 
 router.post('/admin/tickets/:id/note', wrap(async (req, res) => {
@@ -554,7 +576,7 @@ router.post('/admin/tickets/:id/note', wrap(async (req, res) => {
   }
   const data = await domain.ticketWithDetails(req.params.id);
   if (!data) return res.status(404).json({ error: 'not_found' });
-  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
 }));
 
 // التحديث الحيّ: بنرجّع الرسايل اللي بعد آخر واحد معروف عند المتصفح بس.
@@ -780,7 +802,7 @@ router.post('/admin/inbox/:id/ticket', wrap(async (req, res) => {
   const result = await wa.convertInboxToTicket(req.params.id, { actorId: user.id, actorName: user.name });
   if (result.error) return res.status(404).json({ error: result.error });
   const data = await domain.ticketWithDetails(result.ticket.id);
-  res.status(201).json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician), already: Boolean(result.already) });
+  res.status(201).json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages), already: Boolean(result.already) });
 }));
 
 router.post('/admin/inbox/:id/ignore', wrap(async (req, res) => {
@@ -1049,7 +1071,7 @@ router.post('/tech/tickets/:id/messages/:messageId/react', wrap(async (req, res)
 router.get('/tech/tickets/:id', wrap(async (req, res) => {
   const ctx = await techTicket(req, res);
   if (!ctx) return;
-  res.json({ ticket: domain.serializeTicket(ctx.data.ticket, ctx.data.events, ctx.data.technician) });
+  res.json({ ticket: domain.serializeTicket(ctx.data.ticket, ctx.data.events, ctx.data.technician, ctx.data.messages) });
 }));
 
 router.post('/tech/tickets/:id/status', wrap(async (req, res) => {
@@ -1067,7 +1089,7 @@ router.post('/tech/tickets/:id/status', wrap(async (req, res) => {
     await notifyTechActivity({ ticket: updated, action: status, actorName: ctx.user.name });
   }
   const data = await domain.ticketWithDetails(updated.id);
-  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
 }));
 
 router.post('/tech/tickets/:id/note', wrap(async (req, res) => {
@@ -1080,7 +1102,7 @@ router.post('/tech/tickets/:id/note', wrap(async (req, res) => {
   });
   await db.q('update tickets set updated_at = now() where id = $1', [ctx.data.ticket.id]);
   const data = await domain.ticketWithDetails(ctx.data.ticket.id);
-  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
 }));
 
 // ================= المرفقات الصوتية =================
@@ -1126,7 +1148,7 @@ async function saveAudio(req, res, { actorType, actorId, actorName, visible }) {
   await db.q('update tickets set updated_at = now() where id = $1', [ticketId]);
   const data = await domain.ticketWithDetails(ticketId);
   if (!data) return res.status(404).json({ error: 'not_found' });
-  return res.status(201).json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+  return res.status(201).json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
 }
 
 router.post('/admin/tickets/:id/audio', audioUploader, wrap(async (req, res) => {

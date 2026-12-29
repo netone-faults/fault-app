@@ -194,6 +194,27 @@ textarea.fa-input { min-height: 88px; padding: 12px 14px; line-height: 24px; res
 .fa-tl-time { font-size: 13px; color: var(--ds-ink-2); }
 .fa-tl-body { flex-basis: 100%; font-size: 14px; color: var(--ds-ink-2); }
 
+/* سجل البلاغ: كل حركة بسطر، بتاريخها ووقتها ومين عملها. */
+.fa-history { margin: 0; padding: 0; list-style: none; }
+.fa-hist-item { position: relative; padding: 9px 0; padding-inline-start: 18px; border-bottom: 1px solid var(--ds-hairline); }
+.fa-hist-item:last-child { border-bottom: 0; }
+.fa-hist-item::after { content: ""; position: absolute; inset-inline-start: 5px; top: 24px; bottom: -1px; width: 1px; background: var(--ds-hairline); }
+.fa-hist-item:last-child::after { display: none; }
+.fa-hist-dot { position: absolute; inset-inline-start: 2px; top: 14px; width: 8px; height: 8px; border-radius: 50%; background: var(--ds-ink-4); }
+.fa-hist-label { display: block; font-size: 14px; font-weight: 600; color: var(--ds-ink); }
+.fa-hist-time { display: block; margin-top: 2px; font-size: 12px; color: var(--ds-ink-3); }
+.fa-hist-who { display: inline-block; margin-top: 2px; font-size: 12px; color: var(--ds-ink-2); }
+.fa-hist-note { display: block; margin-top: 4px; font-size: 13px; color: var(--ds-ink-2); }
+.fa-hist-item audio { margin-top: 6px; width: 100%; }
+.fa-hist-item.is-new .fa-hist-dot { background: var(--st-new-bar); }
+.fa-hist-item.is-dispatched .fa-hist-dot { background: var(--st-dispatched-bar); }
+.fa-hist-item.is-working .fa-hist-dot, .fa-hist-item.is-opened .fa-hist-dot { background: var(--st-working-bar); }
+.fa-hist-item.is-fixed .fa-hist-dot { background: var(--st-fixed-bar); }
+
+/* بحث البلاغات فوق القايمة */
+.fa-search { margin-top: 10px; }
+.fa-search .fa-input { width: 100%; }
+
 .fa-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .fa-item {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; width: 100%;

@@ -83,6 +83,33 @@
       </div>
     </div>
 
+    <!-- عندك بلاغ لسه مفتوح: بنوريه البلاغ بدل ما يتعمل واحد مكرر -->
+    <div id="report-existing" hidden>
+      <div class="fa-section">
+        <h2>عندك بلاغ لسه مفتوح</h2>
+        <p class="lead">الرقم ده عليه بلاغ لسه ماتقفلش، فمش هنعمل بلاغ مكرر. دي حالته.</p>
+        <div class="fa-success fa-existing-card">
+          <p class="fa-kicker">رقم البلاغ</p>
+          <p class="fa-ticketno fa-ticketno-lg" id="existing-number"></p>
+          <span id="existing-chip"></span>
+          <p class="fa-note" id="existing-state"></p>
+          <p class="fa-note" id="existing-when"></p>
+          <p class="fa-note" id="existing-problem"></p>
+        </div>
+        <div class="fa-stack">
+          <button type="button" class="fa-btn" data-variant="primary" id="existing-follow">تابع البلاغ ده</button>
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="ghost" id="existing-new">دي مشكلة تانية — ابعت بلاغ جديد</button>
+        </div>
+        <div class="fa-field" id="existing-confirm" hidden>
+          <p class="fa-hint">هيتعمل بلاغ جديد غير اللي فوق، والاتنين هيفضلوا مفتوحين.</p>
+          <div class="fa-row">
+            <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="existing-confirm-yes">أيوه، ابعت بلاغ جديد</button>
+            <button type="button" class="fa-btn fa-btn-sm" id="existing-confirm-no">لا، رجوع</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div id="report-done" hidden>
       <div class="fa-section">
         <h2>تم الاستلام</h2>

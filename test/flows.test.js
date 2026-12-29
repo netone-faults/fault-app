@@ -25,6 +25,9 @@ const push = require('../src/push');
 const domain = require('../src/domain');
 const { createApp } = require('../src/server');
 
+// ملاحظة: العميل اللي عنده بلاغ لسه مفتوح على نفس رقمه مبيتعملوش بلاغ مكرر —
+// السيرفر بيرجّع البلاغ المفتوح (409). الاختبارات هنا بتاعت حاجات تانية، فبتبعت
+// force: true (يعني «دي مشكلة تانية») عشان تعمل بلاغ جديد على نفس الرقم.
 let server;
 let base;
 let fakePush;
@@ -160,7 +163,7 @@ test('العميل يبلّغ عن عطل وياخد رقم بلاغ ويقدر 
 
 test('البلاغ برقم موبايل غلط بيترفض', async () => {
   const res = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'x', phone: '123', line: '1', problem: 'outage' },
+    method: 'POST', body: { force: true, name: 'x', phone: '123', line: '1', problem: 'outage' },
   });
   assert.equal(res.status, 400);
   assert.ok(res.body.errors.phone);
@@ -176,7 +179,7 @@ test('الإدارة تدخل وتوزّع البلاغ على فني، والف
   adminCookie = cookieFrom(login);
 
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'هدى إبراهيم', phone: '01198765432', line: '9876543', problem: 'slow', note: 'السرعة ضعيفة' },
+    method: 'POST', body: { force: true, name: 'هدى إبراهيم', phone: '01198765432', line: '9876543', problem: 'slow', note: 'السرعة ضعيفة' },
   });
   const number = created.body.number;
 
@@ -241,7 +244,7 @@ test('الإدارة تدخل وتوزّع البلاغ على فني، والف
 
 test('الفني مش بيفتح بلاغ فني تاني', async () => {
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'شركة النور', phone: '01234567890', line: '1122334', problem: 'router' },
+    method: 'POST', body: { force: true, name: 'شركة النور', phone: '01234567890', line: '1122334', problem: 'router' },
   });
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
   const ticket = list.body.tickets.find((t) => t.number === created.body.number);
@@ -269,7 +272,7 @@ test('بلاغ جديد بيولّد تنبيه للإدارة، والإشعا�
 
   fakePushHits = [];
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'كريم فتحي', phone: '01555667788', line: '5566778', problem: 'outage' },
+    method: 'POST', body: { force: true, name: 'كريم فتحي', phone: '01555667788', line: '5566778', problem: 'outage' },
   });
   assert.equal(created.status, 201);
 
@@ -492,7 +495,7 @@ test('أرقام الإدارة محمية من غير تسجيل دخول', asy
 test('الرد التلقائي بيبقى أول رسالة في محادثة البلاغ', async () => {
   const created = await call('/api/public/tickets', {
     method: 'POST',
-    body: { name: 'عميل المحادثة', phone: '01099887766', line: '555', problem: 'slow', note: 'بطء' },
+    body: { force: true, name: 'عميل المحادثة', phone: '01099887766', line: '555', problem: 'slow', note: 'بطء' },
   });
   assert.equal(created.status, 201);
   const lookup = await call(`/api/public/tickets/${created.body.number}`);
@@ -507,7 +510,7 @@ test('الرد التلقائي بيبقى أول رسالة في محادثة �
 test('رد الإدارة بيظهر للعميل في صفحة متابعة البلاغ', async () => {
   const created = await call('/api/public/tickets', {
     method: 'POST',
-    body: { name: 'عميل رد', phone: '01099887700', line: '556', problem: 'outage' },
+    body: { force: true, name: 'عميل رد', phone: '01099887700', line: '556', problem: 'outage' },
   });
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
   const ticket = list.body.tickets.find((t) => t.number === created.body.number);
@@ -529,7 +532,7 @@ test('رد الإدارة بيظهر للعميل في صفحة متابعة ا�
 test('رسالة العميل من صفحة المتابعة بتوصل للإدارة في نفس المحادثة', async () => {
   const created = await call('/api/public/tickets', {
     method: 'POST',
-    body: { name: 'عميل بيرد', phone: '01099887711', line: '557', problem: 'router' },
+    body: { force: true, name: 'عميل بيرد', phone: '01099887711', line: '557', problem: 'router' },
   });
   const number = created.body.number;
   const sent = await call(`/api/public/tickets/${number}/messages`, {
@@ -567,7 +570,7 @@ test('رسالة واتساب بتتضاف على نفس محادثة البلا
 test('العميل مش بيرد على بلاغ مقفول', async () => {
   const created = await call('/api/public/tickets', {
     method: 'POST',
-    body: { name: 'عميل مقفول', phone: '01099887722', line: '558', problem: 'other' },
+    body: { force: true, name: 'عميل مقفول', phone: '01099887722', line: '558', problem: 'other' },
   });
   const number = created.body.number;
   await db.q("update tickets set status = 'fixed' where number = $1", [number]);
@@ -577,7 +580,7 @@ test('العميل مش بيرد على بلاغ مقفول', async () => {
 
 test('الفني بيرد على العميل من البلاغ، والرد بيوصل لخيط العميل', async () => {
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل رد الفني', phone: '01099887788', line: '704', problem: 'slow' },
+    method: 'POST', body: { force: true, name: 'عميل رد الفني', phone: '01099887788', line: '704', problem: 'slow' },
   });
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
   const ticket = list.body.tickets.find((t) => t.number === created.body.number);
@@ -596,7 +599,7 @@ test('الفني بيرد على العميل من البلاغ، والرد ب�
 
   // فني تاني مالوش دعوة
   const other = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل تالت', phone: '01099887799', line: '705', problem: 'outage' },
+    method: 'POST', body: { force: true, name: 'عميل تالت', phone: '01099887799', line: '705', problem: 'outage' },
   });
   const list2 = await call('/api/admin/tickets', { cookie: adminCookie });
   const otherTicket = list2.body.tickets.find((t) => t.number === other.body.number);
@@ -610,7 +613,7 @@ test('الفني بيرد على العميل من البلاغ، والرد ب�
 // ============ التحديث الحيّ (من غير refresh) ============
 test('الاستعلام الحيّ بيرجّع الرسايل الجديدة بس', async () => {
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل لايف', phone: '01099887744', line: '700', problem: 'outage' },
+    method: 'POST', body: { force: true, name: 'عميل لايف', phone: '01099887744', line: '700', problem: 'outage' },
   });
   const number = created.body.number;
   const full = await call(`/api/public/tickets/${number}`);
@@ -629,7 +632,7 @@ test('الاستعلام الحيّ بيرجّع الرسايل الجديدة �
 
 test('الإدارة بتسأل عن الجديد في بلاغ واحد بس', async () => {
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل إدارة لايف', phone: '01099887755', line: '701', problem: 'slow' },
+    method: 'POST', body: { force: true, name: 'عميل إدارة لايف', phone: '01099887755', line: '701', problem: 'slow' },
   });
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
   const ticket = list.body.tickets.find((t) => t.number === created.body.number);
@@ -646,7 +649,7 @@ test('الإدارة بتسأل عن الجديد في بلاغ واحد بس', 
 
 test('الفني بيشوف محادثة بلاغه هو بس، وقايمته فيها عدد رسايل العميل', async () => {
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل الفني', phone: '01099887766', line: '702', problem: 'router' },
+    method: 'POST', body: { force: true, name: 'عميل الفني', phone: '01099887766', line: '702', problem: 'router' },
   });
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
   const ticket = list.body.tickets.find((t) => t.number === created.body.number);
@@ -668,7 +671,7 @@ test('الفني بيشوف محادثة بلاغه هو بس، وقايمته �
 
   // بلاغ تاني متسند لفني تاني: محمود مش بيفتح محادثته
   const other = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل تاني', phone: '01099887777', line: '703', problem: 'outage' },
+    method: 'POST', body: { force: true, name: 'عميل تاني', phone: '01099887777', line: '703', problem: 'outage' },
   });
   const list2 = await call('/api/admin/tickets', { cookie: adminCookie });
   const otherTicket = list2.body.tickets.find((t) => t.number === other.body.number);
@@ -696,7 +699,7 @@ test('رسالة العميل بتبعت إشعار موبايل للإدارة 
   await mkSub(techCookies.mahmoud, 'tech-device');
 
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل التنبيه', phone: '01099887700', line: '706', problem: 'slow' },
+    method: 'POST', body: { force: true, name: 'عميل التنبيه', phone: '01099887700', line: '706', problem: 'slow' },
   });
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
   const ticket = list.body.tickets.find((t) => t.number === created.body.number);
@@ -728,7 +731,7 @@ test('رسالة العميل بتبعت إشعار موبايل للإدارة 
 // ============ إشعارات موبايل العميل ============
 test('العميل بيشغّل الإشعارات برقمه، والسيرفر بيرفض رقم مش بتاع البلاغ', async () => {
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل إشعار', phone: '01099887711', line: '707', problem: 'outage' },
+    method: 'POST', body: { force: true, name: 'عميل إشعار', phone: '01099887711', line: '707', problem: 'outage' },
   });
   const number = created.body.number;
 
@@ -759,10 +762,10 @@ test('العميل بيشغّل الإشعارات برقمه، والسيرفر
 
 test('رد الإدارة بيرن على موبايل العميل، وإشعار تاني بلاغ مبيوصلوش', async () => {
   const a = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل أ', phone: '01099887722', line: '708', problem: 'slow' },
+    method: 'POST', body: { force: true, name: 'عميل أ', phone: '01099887722', line: '708', problem: 'slow' },
   });
   const b = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل ب', phone: '01099887733', line: '709', problem: 'router' },
+    method: 'POST', body: { force: true, name: 'عميل ب', phone: '01099887733', line: '709', problem: 'router' },
   });
   const mk = (path) => {
     const ecdh = crypto.createECDH('prime256v1');
@@ -798,7 +801,7 @@ test('رد الإدارة بيرن على موبايل العميل، وإشعا
 
 test('تجربة الإشعار للعميل بتتجدول على السيرفر ومابتوصلش فورًا', async () => {
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل تجربة', phone: '01099887744', line: '710', problem: 'outage' },
+    method: 'POST', body: { force: true, name: 'عميل تجربة', phone: '01099887744', line: '710', problem: 'outage' },
   });
   const ecdh = crypto.createECDH('prime256v1');
   ecdh.generateKeys();
@@ -831,7 +834,7 @@ test('تجربة الإشعار للعميل بتتجدول على السيرف�
 // ============ رد باقتباس + تفاعل على الرسايل ============
 test('العميل بيرد على رسالة معيّنة باقتباس، والإدارة بتشوف الاقتباس', async () => {
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل اقتباس', phone: '01099887766', line: '711', problem: 'slow' },
+    method: 'POST', body: { force: true, name: 'عميل اقتباس', phone: '01099887766', line: '711', problem: 'slow' },
   });
   const number = created.body.number;
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
@@ -851,7 +854,7 @@ test('العميل بيرد على رسالة معيّنة باقتباس، وا
 
   // رد باقتباس على رسالة من بلاغ تاني = مرفوض (بيتسجل من غير اقتباس)
   const other = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل تاني', phone: '01099887777', line: '712', problem: 'outage' },
+    method: 'POST', body: { force: true, name: 'عميل تاني', phone: '01099887777', line: '712', problem: 'outage' },
   });
   const wrong = await call(`/api/public/tickets/${other.body.number}/messages`, {
     method: 'POST', body: { body: 'اقتباس غلط', replyToId: target.id },
@@ -861,7 +864,7 @@ test('العميل بيرد على رسالة معيّنة باقتباس، وا
 
 test('تفاعل واحد لكل شخص: الإعجاب بيتضاف وبيتشال، وكل دور لوحده', async () => {
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل تفاعل', phone: '01099887788', line: '713', problem: 'router' },
+    method: 'POST', body: { force: true, name: 'عميل تفاعل', phone: '01099887788', line: '713', problem: 'router' },
   });
   const number = created.body.number;
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
@@ -899,7 +902,7 @@ test('تفاعل واحد لكل شخص: الإعجاب بيتضاف وبيتش�
 // التفاعل لازم يوصل للطرف التاني من غير ما يعمل refresh: بييجي مع كل استطلاع.
 test('الإعجاب بيظهر في استطلاع الطرف التاني حتى لو الرسالة قديمة', async () => {
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل لايك', phone: '01099887799', line: '714', problem: 'slow' },
+    method: 'POST', body: { force: true, name: 'عميل لايك', phone: '01099887799', line: '714', problem: 'slow' },
   });
   const number = created.body.number;
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
@@ -943,7 +946,7 @@ test('الإعجاب بيبعت إشعار للطرف التاني زي الرد
   };
 
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل إعجاب', phone: '01099887755', line: '715', problem: 'router' },
+    method: 'POST', body: { force: true, name: 'عميل إعجاب', phone: '01099887755', line: '715', problem: 'router' },
   });
   const number = created.body.number;
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
@@ -1019,7 +1022,7 @@ test('الإعجاب بيبعت إشعار للطرف التاني زي الرد
 // ============ حركة الفني على البلاغ ============
 test('الفني لما يفتح البلاغ أو يبدأ الشغل أو يقفله: الإدارة بتترن وسطر في المحادثة', async () => {
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل حركة الفني', phone: '01055667788', line: '812', problem: 'slow' },
+    method: 'POST', body: { force: true, name: 'عميل حركة الفني', phone: '01055667788', line: '812', problem: 'slow' },
   });
   const number = created.body.number;
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
@@ -1089,7 +1092,7 @@ test('الفني لما يفتح البلاغ أو يبدأ الشغل أو يق
 // ============ المحادثة بترن اللي بيستقبلها ============
 test('رسالة في المحادثة بترن اللي بيستقبلها: الإدارة والفني والعميل', async () => {
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل المحادثة', phone: '01077665544', line: '913', problem: 'router' },
+    method: 'POST', body: { force: true, name: 'عميل المحادثة', phone: '01077665544', line: '913', problem: 'router' },
   });
   const number = created.body.number;
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
@@ -1148,7 +1151,7 @@ test('رسالة في المحادثة بترن اللي بيستقبلها: ا�
 // ============ رنة الفني من الإدارة ============
 test('الإدارة ترن الفني: إشعار للفني بس، والفني يرد فتقف الرنة', async () => {
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل الرنة', phone: '01099887766', line: '913', problem: 'router' },
+    method: 'POST', body: { force: true, name: 'عميل الرنة', phone: '01099887766', line: '913', problem: 'router' },
   });
   const number = created.body.number;
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
@@ -1202,7 +1205,7 @@ test('الإدارة ترن الفني: إشعار للفني بس، والفن�
 
 test('الرنة اللي خلص وقتها مبتفضلش ترن على الفني', async () => {
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل رنة قديمة', phone: '01077665544', line: '914', problem: 'other' },
+    method: 'POST', body: { force: true, name: 'عميل رنة قديمة', phone: '01077665544', line: '914', problem: 'other' },
   });
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
   const ticket = list.body.tickets.find((t) => t.number === created.body.number);
@@ -1235,7 +1238,7 @@ test('«بدأت الشغل»: الإشعار بيتبعت في نفس الطل�
   await call('/api/push/subscribe', { method: 'POST', cookie: adminCookie, body: { subscription: mk('admin-tech-activity') } });
 
   const created = await call('/api/public/tickets', {
-    method: 'POST', body: { name: 'عميل حركة سريعة', phone: '01066554433', line: '614', problem: 'outage' },
+    method: 'POST', body: { force: true, name: 'عميل حركة سريعة', phone: '01066554433', line: '614', problem: 'outage' },
   });
   const number = created.body.number;
   const list = await call('/api/admin/tickets', { cookie: adminCookie });
@@ -1392,4 +1395,144 @@ test('حضور الفني: من غير تسجيل دخول فني مفيش نب�
   assert.equal(asAdmin.status, 401, 'الأدمن مش فني');
   const anonAway = await call('/api/tech/presence/away', { method: 'POST', body: {} });
   assert.equal(anonAway.status, 401);
+});
+
+// ============ 8) بلاغ مكرر: العميل عنده بلاغ لسه مفتوح ============
+// حد المعدل 30 بلاغ لكل IP في 10 دقايق، فكل اختبار هنا بيبعت من IP مختلف.
+test('العميل اللي عنده بلاغ مفتوح: مبيتعملوش بلاغ مكرر، وبيشوف البلاغ بتاعه وحالته', async () => {
+  const phone = '01011223344';
+  const first = await call('/api/public/tickets', {
+    headers: { 'x-forwarded-for': '203.0.113.11' },
+    method: 'POST', body: { name: 'عميل مكرر', phone, line: '4001', problem: 'outage', note: 'النت واقف' },
+  });
+  assert.equal(first.status, 201);
+
+  const again = await call('/api/public/tickets', {
+    headers: { 'x-forwarded-for': '203.0.113.11' },
+    method: 'POST', body: { name: 'عميل مكرر', phone, line: '4001', problem: 'outage' },
+  });
+  assert.equal(again.status, 409, 'مفيش بلاغ تاني على نفس الرقم');
+  assert.equal(again.body.error, 'open_ticket');
+  assert.equal(again.body.ticket.number, first.body.number, 'بيرجّع البلاغ المفتوح نفسه');
+  assert.equal(again.body.ticket.status, 'new');
+  assert.equal(again.body.ticket.statusLabel, 'جديد');
+  assert.equal(again.body.ticket.problemLabel, 'انقطاع كامل');
+  assert.ok(again.body.ticket.createdAt, 'وقت ما بلّغ بييجي مع البلاغ');
+  assert.equal(again.body.ticket.phone, undefined, 'مفيش بيانات زيادة عن اللازم');
+
+  const count = await db.one('select count(*)::int as n from tickets where phone = $1', [domain.normalizePhone(phone)]);
+  assert.equal(count.n, 1, 'البلاغ المكرر ماتعملش');
+
+  // نفس الرقم بصيغة دولية بيتعامل كأنه نفس الرقم
+  const intl = await call('/api/public/tickets', {
+    method: 'POST', headers: { 'x-forwarded-for': '203.0.113.11' },
+    body: { name: 'عميل مكرر', phone: '+201011223344', line: '4001', problem: 'slow' },
+  });
+  assert.equal(intl.status, 409);
+  assert.equal(intl.body.ticket.number, first.body.number);
+});
+
+test('«دي مشكلة تانية»: بيقدر يعمل بلاغ جديد على نفس الرقم، وبعدها بيرجع للبلاغ المفتوح', async () => {
+  const phone = '01022334455';
+  const first = await call('/api/public/tickets', {
+    headers: { 'x-forwarded-for': '203.0.113.12' },
+    method: 'POST', body: { name: 'عميل مشكلتين', phone, line: '4002', problem: 'slow' },
+  });
+  assert.equal(first.status, 201);
+
+  const second = await call('/api/public/tickets', {
+    headers: { 'x-forwarded-for': '203.0.113.12' },
+    method: 'POST', body: { force: true, name: 'عميل مشكلتين', phone, line: '4002', problem: 'router' },
+  });
+  assert.equal(second.status, 201, 'force بيعمل بلاغ جديد');
+  assert.notEqual(second.body.number, first.body.number);
+
+  // بعده بقى عنده بلاغين مفتوحين، واللي بيترجع هو الأحدث
+  const third = await call('/api/public/tickets', {
+    headers: { 'x-forwarded-for': '203.0.113.12' },
+    method: 'POST', body: { name: 'عميل مشكلتين', phone, line: '4002', problem: 'outage' },
+  });
+  assert.equal(third.status, 409);
+  assert.equal(third.body.ticket.number, second.body.number);
+});
+
+test('البلاغ المقفول مبيوقفش بلاغ جديد لنفس الرقم', async () => {
+  const phone = '01033445566';
+  const first = await call('/api/public/tickets', {
+    headers: { 'x-forwarded-for': '203.0.113.13' },
+    method: 'POST', body: { name: 'عميل اتقفل', phone, line: '4003', problem: 'outage' },
+  });
+  assert.equal(first.status, 201);
+
+  const login = await call('/api/auth/login', { method: 'POST', body: { role: 'admin', username: 'admin', password: process.env.ADMIN_PASSWORD } });
+  const cookie = cookieFrom(login);
+  const list = await call('/api/admin/tickets', { cookie });
+  const ticket = list.body.tickets.find((t) => t.number === first.body.number);
+  const closed = await call(`/api/admin/tickets/${ticket.id}/status`, { method: 'POST', cookie, body: { status: 'fixed' } });
+  assert.equal(closed.body.ticket.status, 'fixed');
+
+  const again = await call('/api/public/tickets', {
+    headers: { 'x-forwarded-for': '203.0.113.13' },
+    method: 'POST', body: { name: 'عميل اتقفل', phone, line: '4003', problem: 'outage' },
+  });
+  assert.equal(again.status, 201, 'بعد القفل بيقدر يبلّغ من جديد');
+  assert.notEqual(again.body.number, first.body.number);
+});
+
+// ============ 9) سجل البلاغ بتاريخه ووقته ============
+test('سجل البلاغ: كل حركة بتاريخها ووقتها ومين عملها، وبيفضل بعد القفل', async () => {
+  const phone = '01044556677';
+  const created = await call('/api/public/tickets', {
+    headers: { 'x-forwarded-for': '203.0.113.14' },
+    method: 'POST', body: { name: 'عميل السجل', phone, line: '5001', problem: 'router', note: 'الراوتر بيفصل' },
+  });
+  assert.equal(created.status, 201);
+
+  const login = await call('/api/auth/login', { method: 'POST', body: { role: 'admin', username: 'admin', password: process.env.ADMIN_PASSWORD } });
+  const cookie = cookieFrom(login);
+  const list = await call('/api/admin/tickets', { cookie });
+  const ticket = list.body.tickets.find((t) => t.number === created.body.number);
+  await call(`/api/admin/tickets/${ticket.id}/assign`, { method: 'POST', cookie, body: { technicianId: techIds.mahmoud } });
+
+  const techLogin = await call('/api/auth/login', { method: 'POST', body: { role: 'tech', username: 'mahmoud', password: 'tech1234' } });
+  const techCookie = cookieFrom(techLogin);
+  const opened = await call(`/api/tech/tickets/${ticket.id}/open`, { method: 'POST', cookie: techCookie });
+  assert.equal(opened.status, 201);
+  await call(`/api/tech/tickets/${ticket.id}/status`, { method: 'POST', cookie: techCookie, body: { status: 'working' } });
+  await call(`/api/tech/tickets/${ticket.id}/status`, { method: 'POST', cookie: techCookie, body: { status: 'fixed' } });
+
+  const detail = await call(`/api/admin/tickets/${ticket.id}`, { cookie });
+  assert.equal(detail.status, 200);
+  const hist = detail.body.ticket.history;
+  assert.ok(Array.isArray(hist), 'السجل بييجي مع تفاصيل البلاغ');
+  const labels = hist.map((h) => h.label);
+  ['اتفتح البلاغ', 'اتبعت للفني', 'فتح البلاغ', 'بدأ الشغل', 'اتقفل — تم الإصلاح'].forEach((want) => {
+    assert.ok(labels.includes(want), `السجل فيه «${want}» — اللي موجود: ${labels.join(' / ')}`);
+  });
+
+  // كل سطر بتاريخ ووقت، والسجل مرتب
+  assert.ok(hist.every((h) => h.at && !Number.isNaN(new Date(h.at).getTime())), 'كل سطر له وقت');
+  const times = hist.map((h) => new Date(h.at).getTime());
+  assert.deepEqual(times, [...times].sort((a, b) => a - b), 'السجل مرتب بالوقت');
+
+  // مين عمل إيه
+  assert.equal(hist.find((h) => h.label === 'اتفتح البلاغ').who, 'عميل السجل');
+  assert.equal(hist.find((h) => h.label === 'اتبعت للفني').who, 'أيمن');
+  assert.equal(hist.find((h) => h.label === 'فتح البلاغ').who, 'محمود عبد الله');
+  assert.equal(hist.find((h) => h.label === 'اتقفل — تم الإصلاح').who, 'محمود عبد الله');
+  assert.equal(hist.find((h) => h.label === 'اتفتح البلاغ').note, 'الراوتر بيفصل', 'ملاحظة العميل محفوظة في السجل');
+
+  // بعد القفل: البلاغ بيتفتح والسجل زي ما هو
+  const after = await call(`/api/admin/tickets/${ticket.id}`, { cookie });
+  assert.equal(after.body.ticket.status, 'fixed');
+  assert.ok(after.body.ticket.closedAt);
+  assert.equal(after.body.ticket.history.length, hist.length, 'السجل محفوظ بعد القفل');
+  assert.deepEqual(after.body.ticket.history.map((h) => h.label), labels);
+
+  // والبحث بيرجّع البلاغ القديم المقفول برقمه
+  const found = await call(`/api/admin/tickets?status=all&q=${ticket.number}`, { cookie });
+  assert.ok(found.body.tickets.some((t) => t.id === ticket.id), 'البحث برقم البلاغ بيرجّعه');
+  // وبالاسم كمان
+  const byName = await call('/api/admin/tickets?status=all&q=%D8%B9%D9%85%D9%8A%D9%84%20%D8%A7%D9%84%D8%B3%D8%AC%D9%84', { cookie });
+  assert.ok(byName.body.tickets.some((t) => t.id === ticket.id), 'البحث بالاسم بيرجّعه');
 });

@@ -510,8 +510,7 @@ window.FA = (function () {
     return `<span class="fa-chip fa-chip-${esc(status)}">${esc((STATUS[status] || {}).label || status)}</span>`;
   }
 
-  function timeline(events, { audio = false } = {}) {
-    if (!events || !events.length) return '';
+  function timeline(events, { audio = false } = {}) {    if (!events || !events.length) return '';
     return `<ul class="fa-timeline">${events.map((e) => {
       const label = e.statusLabel || (e.type === 'note' ? 'ملاحظة' : e.type === 'audio' ? 'تسجيل صوتي' : e.type === 'whatsapp' ? 'رسالة واتساب' : e.type === 'assign' ? 'إرسال لفني' : e.type === 'photo' ? 'صورة' : 'تحديث');
       const who = e.actorName ? ` · ${esc(e.actorName)}` : '';
@@ -520,6 +519,37 @@ window.FA = (function () {
         ? `<audio class="fa-player" controls preload="none" src="/api/audio/${e.attachment.id}"></audio>` : '';
       return `<li class="fa-tl-item"><span class="fa-tl-status">${esc(label)}</span>
         <span class="fa-tl-time">${esc(fmtTime(e.at))}${who}</span>${body}${player}</li>`;
+    }).join('')}</ul>`;
+  }
+
+  // تاريخ ووقت كامل (بالسنة) — لسجل البلاغ، عشان بلاغ قديم يبان تاريخه صح.
+  function fmtFull(value) {
+    if (!value) return '';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    try {
+      return new Intl.DateTimeFormat('ar-EG-u-nu-latn', {
+        timeZone: 'Africa/Cairo', day: 'numeric', month: 'long', year: 'numeric',
+        hour: 'numeric', minute: '2-digit', hour12: true,
+      }).format(d);
+    } catch (e) {
+      return d.toLocaleString();
+    }
+  }
+
+  // سجل البلاغ: كل حركة بسطر، بتاريخها ووقتها ومين عملها.
+  function historyList(rows, { audio = true } = {}) {
+    if (!rows || !rows.length) return '<p class="fa-hint">لسه مفيش حركة على البلاغ.</p>';
+    return `<ul class="fa-history">${rows.map((r) => {
+      const player = audio && r.attachment && r.attachment.kind === 'audio'
+        ? `<audio class="fa-player" controls preload="none" src="/api/audio/${r.attachment.id}"></audio>` : '';
+      return `<li class="fa-hist-item${r.tone ? ` is-${esc(r.tone)}` : ''}">
+        <span class="fa-hist-dot" aria-hidden="true"></span>
+        <span class="fa-hist-label">${esc(r.label)}</span>
+        <span class="fa-hist-time">${esc(fmtFull(r.at))}</span>
+        ${r.who ? `<span class="fa-hist-who">${esc(r.who)}</span>` : ''}
+        ${r.note ? `<span class="fa-hist-note">${esc(r.note)}</span>` : ''}
+        ${player}</li>`;
     }).join('')}</ul>`;
   }
 
@@ -755,7 +785,7 @@ window.FA = (function () {
     pushSupported, pushStatus, enablePush, disablePush, registerWorker, isIos, standalone,
     syncPush, pushTest, pushServerStatus, endpointTail, installAvailable, promptInstall,
     subscribeTicketPush, ticketPushStatus, ticketPushTest,
-    chip, timeline, waLink, chatThread, liveMessages, wireChatActions, makeReplier, applyReactions,
+    chip, timeline, historyList, fmtFull, waLink, chatThread, liveMessages, wireChatActions, makeReplier, applyReactions,
     presenceInfo, presenceHint, presenceBadge, paintPresence,
   };
 })();
