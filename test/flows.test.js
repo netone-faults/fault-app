@@ -31,6 +31,7 @@ let fakePush;
 let fakePushHits = [];
 let fakeGraph;
 let fakeGraphHits = [];
+let outSeq = 0;
 let adminCookie;
 let techCookies = {};
 let techIds = {};
@@ -124,7 +125,7 @@ test.before(async () => {
         return;
       }
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ messages: [{ id: 'wamid.OUT' }] }));
+      res.end(JSON.stringify({ messages: [{ id: `wamid.OUT${++outSeq}` }] }));
     });
   });
   fakeGraph = fg.server;
@@ -485,4 +486,91 @@ test('أرقام الإدارة محمية من غير تسجيل دخول', asy
   assert.equal(res.status, 401);
   const audio = await call('/api/audio/1');
   assert.equal(audio.status, 404);
+});
+
+// ============ محادثة البلاغ ============
+test('الرد التلقائي بيبقى أول رسالة في محادثة البلاغ', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST',
+    body: { name: 'عميل المحادثة', phone: '01099887766', line: '555', problem: 'slow', note: 'بطء' },
+  });
+  assert.equal(created.status, 201);
+  const lookup = await call(`/api/public/tickets/${created.body.number}`);
+  assert.equal(lookup.status, 200);
+  const messages = lookup.body.ticket.messages;
+  assert.equal(messages.length, 1, 'أول رسالة واحدة بس: الرد التلقائي');
+  assert.equal(messages[0].direction, 'out');
+  assert.equal(messages[0].channel, 'system');
+  assert.match(messages[0].body, /تم استلام العطل/);
+});
+
+test('رد الإدارة بيظهر للعميل في صفحة متابعة البلاغ', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST',
+    body: { name: 'عميل رد', phone: '01099887700', line: '556', problem: 'outage' },
+  });
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === created.body.number);
+  assert.ok(ticket, 'البلاغ لازم يظهر للإدارة');
+
+  const reply = await call(`/api/admin/tickets/${ticket.id}/messages`, {
+    method: 'POST', cookie: adminCookie, body: { body: 'الفني جاي لك خلال ساعة.' },
+  });
+  assert.equal(reply.status, 201);
+  assert.equal(reply.body.messages.filter((m) => m.direction === 'out').length, 2, 'الرد التلقائي + رد الإدارة');
+
+  const lookup = await call(`/api/public/tickets/${created.body.number}`);
+  const last = lookup.body.ticket.messages.slice(-1)[0];
+  assert.equal(last.direction, 'out');
+  assert.equal(last.body, 'الفني جاي لك خلال ساعة.');
+  assert.equal(last.authorName, 'أيمن');
+});
+
+test('رسالة العميل من صفحة المتابعة بتوصل للإدارة في نفس المحادثة', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST',
+    body: { name: 'عميل بيرد', phone: '01099887711', line: '557', problem: 'router' },
+  });
+  const number = created.body.number;
+  const sent = await call(`/api/public/tickets/${number}/messages`, {
+    method: 'POST', body: { body: 'اللمبة الحمرا شغالة والنت واقف' },
+  });
+  assert.equal(sent.status, 201);
+  const mine = sent.body.messages.filter((m) => m.direction === 'in');
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0].authorType, 'customer');
+
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === number);
+  const detail = await call(`/api/admin/tickets/${ticket.id}`, { cookie: adminCookie });
+  const inbound = detail.body.ticket.messages.filter((m) => m.direction === 'in');
+  assert.equal(inbound.length, 1, 'رسالة العميل لازم تظهر للإدارة');
+  assert.match(inbound[0].body, /اللمبة الحمرا/);
+});
+
+test('رسالة واتساب بتتضاف على نفس محادثة البلاغ', async () => {
+  fakeGraphHits = [];
+  const payload = waPayload({
+    id: 'wamid.CHAT1', from: '201555000444', text: 'النت فصل تاني', type: 'text', name: 'عميل واتساب',
+  });
+  const res = await call('/webhook/whatsapp', {
+    method: 'POST', raw: payload, headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign(payload) },
+  });
+  assert.equal(res.status, 200);
+  const ticket = await db.one('select * from tickets where phone = $1 order by id desc limit 1', ['201555000444']);
+  assert.ok(ticket, 'البلاغ لازم يتعمل من رسالة واتساب');
+  const messages = await domain.listMessages(ticket.id);
+  assert.equal(messages.filter((m) => m.direction === 'in' && m.channel === 'whatsapp').length, 1);
+  assert.equal(messages.filter((m) => m.direction === 'out').length, 1, 'رد الاستلام مرة واحدة');
+});
+
+test('العميل مش بيرد على بلاغ مقفول', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST',
+    body: { name: 'عميل مقفول', phone: '01099887722', line: '558', problem: 'other' },
+  });
+  const number = created.body.number;
+  await db.q("update tickets set status = 'fixed' where number = $1", [number]);
+  const res = await call(`/api/public/tickets/${number}/messages`, { method: 'POST', body: { body: 'لسه واقف' } });
+  assert.equal(res.status, 409);
 });

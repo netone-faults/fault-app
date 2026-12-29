@@ -1,7 +1,7 @@
 'use strict';
 (function () {
   const FA = window.FA;
-  const { api, esc, fmtTime, timeAgo, PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER, chip, timeline, toast } = FA;
+  const { api, esc, fmtTime, timeAgo, PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER, chip, timeline, toast, chatThread } = FA;
   const $ = (id) => document.getElementById(id);
 
   const state = {
@@ -227,6 +227,16 @@
       </div>
 
       <div class="fa-card">
+        <p class="fa-label">محادثة البلاغ</p>
+        <div class="fa-chat" id="d-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.' })}</div>
+        <textarea class="fa-input" id="d-msg" rows="2" placeholder="اكتب ردك للعميل…"></textarea>
+        <div class="fa-row">
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="d-msg-send">إرسال للعميل</button>
+          <span class="fa-hint" id="d-msg-hint"></span>
+        </div>
+      </div>
+
+      <div class="fa-card">
         <p class="fa-label">نوع العطل</p>
         <select class="fa-select" id="d-problem">${problemOptions}</select>
 
@@ -257,6 +267,30 @@
         <p class="fa-label">سجل البلاغ</p>
         ${timeline(ticket.events, { audio: true })}
       </div>`;
+
+    async function sendReply() {
+      const box = $('d-msg');
+      const body = box.value.trim();
+      if (!body) { toast('اكتب الرد الأول.'); return; }
+      const btn = $('d-msg-send');
+      btn.disabled = true;
+      try {
+        const data = await api(`/api/admin/tickets/${ticket.id}/messages`, { method: 'POST', body: { body } });
+        state.detail.messages = data.messages;
+        renderDetail(state.detail);
+        toast(data.delivered
+          ? 'الرد اتبعت على واتساب.'
+          : (data.whatsapp ? 'الرد اتسجل، بس الإرسال على واتساب فشل.' : 'الرد اتسجل. العميل هيشوفه في صفحة متابعة البلاغ.'));
+      } catch (e) {
+        btn.disabled = false;
+        toast('الرد ماحصلش. جرب تاني.');
+      }
+    }
+
+    $('d-msg-send').addEventListener('click', sendReply);
+    $('d-msg').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) sendReply();
+    });
 
     $('d-problem').addEventListener('change', async (event) => {
       try {

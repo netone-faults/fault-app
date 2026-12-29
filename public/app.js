@@ -502,12 +502,27 @@ window.FA = (function () {
     window.addEventListener(ev, () => { try { arm(); } catch (e) { /* ignore */ } }, { passive: true });
   });
 
+  // محادثة البلاغ: رسايل العميل وردود الشغل في نفس الخيط.
+  // perspective: business = انت الشغل، customer = انت العميل. رسايلك انت بتبقى في ناحية «out».
+  function chatThread(messages, { empty = 'لسه مفيش رسايل.', perspective = 'business' } = {}) {
+    if (!messages || !messages.length) return `<p class="fa-chat-empty">${esc(empty)}</p>`;
+    return messages.map((m) => {
+      const mine = perspective === 'customer' ? m.direction === 'in' : m.direction === 'out';
+      const who = m.authorName || (m.direction === 'in' ? 'العميل' : 'الشغل');
+      const chan = m.channel === 'whatsapp' ? ' · واتساب' : m.channel === 'system' ? ' · رد تلقائي' : '';
+      return `<div class="fa-bubble fa-bubble-${mine ? 'out' : 'in'}">
+        <p class="fa-bubble-body">${esc(m.body)}</p>
+        <p class="fa-bubble-meta">${esc(who)} · ${esc(fmtTime(m.at))}${esc(chan)}</p>
+      </div>`;
+    }).join('');
+  }
+
   return {
     PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER,
     esc, fmtTime, timeAgo, api, toast,
     arm, play, stop, createRecorder,
     pushSupported, pushStatus, enablePush, disablePush, registerWorker, isIos, standalone,
     syncPush, pushTest, pushServerStatus, endpointTail, installAvailable, promptInstall,
-    chip, timeline, waLink,
+    chip, timeline, waLink, chatThread,
   };
 })();

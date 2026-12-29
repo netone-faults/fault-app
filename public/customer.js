@@ -1,6 +1,6 @@
 'use strict';
 (function () {
-  const { api, esc, fmtTime, PROBLEM, PROBLEM_ORDER, STATUS, chip, timeline, toast } = window.FA;
+  const { api, esc, fmtTime, PROBLEM, PROBLEM_ORDER, STATUS, chip, timeline, toast, chatThread } = window.FA;
   const $ = (id) => document.getElementById(id);
 
   // ---------- التابات ----------
@@ -189,7 +189,46 @@
       </div>
       <dl class="fa-facts">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
       ${timeline(ticket.events)}
+      <div class="fa-chat-block">
+        <p class="fa-label">محادثة البلاغ</p>
+        <div class="fa-chat" id="c-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل.', perspective: 'customer' })}</div>
+        ${ticket.status === 'fixed'
+          ? '<p class="fa-note">البلاغ ده اتقفل. لو المشكلة رجعت، كلمنا على نفس الرقم أو ابعت بلاغ جديد.</p>'
+          : `<textarea class="fa-input" id="c-msg" rows="2" placeholder="اكتب رسالتك…"></textarea>
+        <div class="fa-row">
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="c-msg-send">ابعت</button>
+          <span class="fa-hint" id="c-msg-hint"></span>
+        </div>`}
+      </div>
     </div>`;
+  }
+
+  // العميل بيكتب في المحادثة من صفحة المتابعة.
+  function wireChat(number) {
+    const btn = $('c-msg-send');
+    const box = $('c-msg');
+    const hint = $('c-msg-hint');
+    if (!btn || !box) return;
+    async function send() {
+      const body = box.value.trim();
+      if (!body) { hint.textContent = 'اكتب رسالتك الأول.'; return; }
+      btn.disabled = true;
+      hint.textContent = 'بيتبعت…';
+      try {
+        const data = await api(`/api/public/tickets/${number}/messages`, { method: 'POST', body: { body } });
+        $('c-chat').innerHTML = chatThread(data.messages, { empty: 'لسه مفيش رسايل.', perspective: 'customer' });
+        box.value = '';
+        hint.textContent = 'وصلت. هيرد عليك في أقرب وقت.';
+      } catch (err) {
+        hint.textContent = err.status === 409 ? 'البلاغ ده اتقفل. كلمنا على الرقم.' : 'الرسالة مابعتتش. جرب تاني.';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+    btn.addEventListener('click', send);
+    box.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) send();
+    });
   }
 
   async function lookup() {
@@ -202,6 +241,7 @@
     try {
       const data = await api(`/api/public/tickets/${raw}`);
       box.innerHTML = ticketCard(data.ticket);
+      wireChat(raw);
     } catch (err) {
       if (err.status === 404) {
         errEl.textContent = 'مفيش بلاغ بالرقم ده. اتأكد من الرقم وجرب تاني.';

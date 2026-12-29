@@ -128,7 +128,14 @@ async function notifyTicketReceived(ticket) {
     'احفظ الرقم ده، بيه تقدر تتابع حالة البلاغ في أي وقت.',
   ];
   if (link) lines.push(`متابعة البلاغ: ${link}`);
-  return sendText(ticket.phone, lines.join('\n'), { ticketId: ticket.id });
+  const text = lines.join('\n');
+  const sent = await sendText(ticket.phone, text, { ticketId: ticket.id });
+  await domain.addMessage(ticket.id, {
+    direction: 'out', channel: 'whatsapp', authorType: 'system',
+    authorName: (await domain.getSettings()).business_name || null, body: text,
+    waMessageId: sent && sent.id ? sent.id : null,
+  }).catch(() => {});
+  return sent;
 }
 
 async function notifyAssigned(ticket, tech) {
@@ -136,15 +143,23 @@ async function notifyAssigned(ticket, tech) {
     `بلاغ رقم ${ticket.number}: الفني ${tech.name} هيتواصل معاك على الرقم ده.`,
     tech.phone ? `رقم الفني: ${tech.phone}` : '',
   ].filter(Boolean);
-  return sendText(ticket.phone, lines.join('\n'), { ticketId: ticket.id });
+  const text = lines.join('\n');
+  const sent = await sendText(ticket.phone, text, { ticketId: ticket.id });
+  await domain.addMessage(ticket.id, {
+    direction: 'out', channel: 'whatsapp', authorType: 'system', authorName: null,
+    body: text, waMessageId: sent && sent.id ? sent.id : null,
+  }).catch(() => {});
+  return sent;
 }
 
 async function notifyFixed(ticket) {
-  return sendText(
-    ticket.phone,
-    `تم إصلاح العطل بتاع بلاغ رقم ${ticket.number}. لو المشكلة رجعت، ابعتلنا هنا على طول.`,
-    { ticketId: ticket.id }
-  );
+  const text = `تم إصلاح العطل بتاع بلاغ رقم ${ticket.number}. لو المشكلة رجعت، ابعتلنا هنا على طول.`;
+  const sent = await sendText(ticket.phone, text, { ticketId: ticket.id });
+  await domain.addMessage(ticket.id, {
+    direction: 'out', channel: 'whatsapp', authorType: 'system', authorName: null,
+    body: text, waMessageId: sent && sent.id ? sent.id : null,
+  }).catch(() => {});
+  return sent;
 }
 
 async function findOpenTicket(phone) {
@@ -261,6 +276,10 @@ async function ingestMessage(message, contact) {
     await domain.addEvent(open.id, {
       type: 'whatsapp', body: text || `مرفق ${type}`, actorType: 'whatsapp', actorName: name,
     });
+    await domain.addMessage(open.id, {
+      direction: 'in', channel: 'whatsapp', authorType: 'customer', authorName: name,
+      body: text || `مرفق ${type}`, waMessageId: waId || null,
+    }).catch((err) => console.error('[wa] thread append failed', err.message));
     await db.q('update tickets set updated_at = now() where id = $1', [open.id]);
     if (mediaId) {
       try { await storeMedia({ ticketId: open.id, media, type, name, durationSeconds: media?.duration }); }
@@ -293,6 +312,10 @@ async function ingestMessage(message, contact) {
     note: text || (type === 'audio' || type === 'voice' ? 'رسالة صوتية على واتساب' : `مرفق ${type}`),
     source: 'whatsapp', actorType: 'whatsapp', actorName: name, createdViaWhatsApp: true,
   });
+  await domain.addMessage(ticket.id, {
+    direction: 'in', channel: 'whatsapp', authorType: 'customer', authorName: name,
+    body: text || `مرفق ${type}`, waMessageId: waId || null,
+  }).catch((err) => console.error('[wa] thread append failed', err.message));
   if (mediaId) {
     try { await storeMedia({ ticketId: ticket.id, media, type, name, durationSeconds: media?.duration }); }
     catch (err) { console.error('[wa] media download failed', err.message); }

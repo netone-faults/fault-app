@@ -130,6 +130,16 @@ async function createTicket(input) {
         [ticket.id, note || null, name || null]
       );
     }
+    // الرد التلقائي (من الإعدادات) بيبقى أول رسالة في المحادثة.
+    // على واتساب الرسالة الفعلية اللي اتبعتت هي اللي بتتسجل (في whatsapp.js)، فمبنكررهاش هنا.
+    const autoReply = String(settings.auto_reply || '').trim();
+    if (autoReply && !createdViaWhatsApp) {
+      await client.query(
+        `insert into ticket_messages (ticket_id, direction, channel, author_type, author_name, body)
+         values ($1, 'out', $2, 'system', $3, $4)`,
+        [ticket.id, createdViaWhatsApp ? 'whatsapp' : 'system', settings.business_name || 'الشغل', autoReply]
+      );
+    }
     if (settings.notify_whatsapp_on_new !== false) {
       const label = PROBLEM_LABEL[problem] || PROBLEM_LABEL.other;
       const from = source === 'whatsapp' ? ' · واتساب' : '';
@@ -158,6 +168,63 @@ async function addEvent(ticketId, event) {
     [ticketId, type, status, body, actorType, actorId, actorName, attachmentId, visible]
   );
   return r.rows[0];
+}
+
+// ===== محادثة البلاغ =====
+// direction: in = من العميل، out = من الشغل. channel: app | whatsapp | system.
+async function addMessage(ticketId, {
+  direction, channel = 'app', authorType = 'customer', authorName = null,
+  body, waMessageId = null, attachmentId = null, client = null,
+}) {
+  const text = String(body || '').trim();
+  if (!text) return null;
+  const run = client ? (q, params) => client.query(q, params) : (q, params) => db.q(q, params);
+  const r = await run(
+    `insert into ticket_messages (ticket_id, direction, channel, author_type, author_name, body, wa_message_id, attachment_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8)
+     on conflict do nothing
+     returning *`,
+    [ticketId, direction, channel, authorType, authorName, text, waMessageId, attachmentId]
+  );
+  await run('update tickets set updated_at = now() where id = $1', [ticketId]);
+  return r.rows[0] || null;
+}
+
+async function listMessages(ticketId) {
+  return db.many(
+    `select m.*, a.kind as attachment_kind, a.mime as attachment_mime
+       from ticket_messages m
+       left join attachments a on a.id = m.attachment_id
+      where m.ticket_id = $1
+      order by m.created_at asc, m.id asc`,
+    [ticketId]
+  );
+}
+
+// العميل فتح صفحة المتابعة → رسايل الإدارة تبقى مقروءة عنده.
+async function markMessagesRead(ticketId, side) {
+  const col = side === 'customer' ? 'read_by_customer_at' : 'read_by_business_at';
+  await db.q(
+    `update ticket_messages set ${col} = now() where ticket_id = $1 and ${col} is null and direction = $2`,
+    [ticketId, side === 'customer' ? 'out' : 'in']
+  );
+}
+
+function serializeMessage(m) {
+  return {
+    id: Number(m.id),
+    direction: m.direction,
+    channel: m.channel,
+    authorType: m.author_type,
+    authorName: m.author_name,
+    body: m.body,
+    at: m.created_at,
+    readByBusiness: Boolean(m.read_by_business_at),
+    readByCustomer: Boolean(m.read_by_customer_at),
+    attachment: m.attachment_id
+      ? { id: Number(m.attachment_id), kind: m.attachment_kind, mime: m.attachment_mime }
+      : null,
+  };
 }
 
 async function addAttachment({ ticketId = null, inboxId = null, kind, mime, data, durationMs = null, source = 'app', createdBy = null }) {
@@ -193,7 +260,7 @@ async function ticketWithDetails(id) {
   return { ticket, events, technician: tech };
 }
 
-function serializeTicket(ticket, events = [], technician = null) {
+function serializeTicket(ticket, events = [], technician = null, messages = []) {
   return {
     id: Number(ticket.id),
     number: ticket.number,
@@ -211,6 +278,7 @@ function serializeTicket(ticket, events = [], technician = null) {
     dispatchedAt: ticket.dispatched_at,
     closedAt: ticket.closed_at,
     technician: technician ? { id: Number(technician.id), name: technician.name, phone: technician.phone } : null,
+    messages: messages.map(serializeMessage),
     events: events.map((e) => ({
       id: Number(e.id),
       type: e.type,
@@ -228,7 +296,7 @@ function serializeTicket(ticket, events = [], technician = null) {
   };
 }
 
-function serializePublicTicket(ticket, events = [], technician = null) {
+function serializePublicTicket(ticket, events = [], technician = null, messages = []) {
   return {
     number: ticket.number,
     name: ticket.name,
@@ -238,6 +306,7 @@ function serializePublicTicket(ticket, events = [], technician = null) {
     statusLabel: STATUS_LABEL[ticket.status],
     createdAt: ticket.created_at,
     technicianName: technician ? technician.name : null,
+    messages: messages.map(serializeMessage),
     events: events
       .filter((e) => e.visible_to_customer)
       // لو البلاغ اتحول من فني لفني، العميل يشوف آخر إرسال بس.
@@ -345,5 +414,6 @@ module.exports = {
   getSettings, saveSettings, ensureCustomer,
   createTicket, addEvent, addAttachment, addNotification,
   getTicketByNumber, getTicketById, ticketWithDetails,
+  addMessage, listMessages, markMessagesRead, serializeMessage,
   serializeTicket, serializePublicTicket, changeStatus, assignTicket, listTickets,
 };

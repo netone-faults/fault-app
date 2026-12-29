@@ -126,7 +126,36 @@ router.get('/public/tickets/:number', wrap(async (req, res) => {
   const tech = ticket.technician_id
     ? await db.one('select id, name, phone from technicians where id = $1', [ticket.technician_id])
     : null;
-  res.json({ ticket: domain.serializePublicTicket(ticket, events, tech) });
+  const messages = await domain.listMessages(ticket.id);
+  await domain.markMessagesRead(ticket.id, 'customer');
+  res.json({ ticket: domain.serializePublicTicket(ticket, events, tech, messages) });
+}));
+
+// العميل بيرد من صفحة المتابعة: الرسالة بتدخل المحادثة، وبتوصل إشعار للإدارة.
+router.post('/public/tickets/:number/messages', wrap(async (req, res) => {
+  const ip = clientIp(req);
+  if (limited(`reply:${ip}`, 40, 10 * 60 * 1000)) return res.status(429).json({ error: 'too_many_messages' });
+  const number = Number(String(req.params.number).replace(/[^0-9]/g, ''));
+  if (!number) return bad(res, 'bad_number');
+  const body = String(req.body?.body || '').trim().slice(0, 2000);
+  if (!body) return bad(res, 'empty_message');
+  const ticket = await domain.getTicketByNumber(number);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  if (ticket.status === 'fixed') return res.status(409).json({ error: 'ticket_closed' });
+
+  await domain.addMessage(ticket.id, {
+    direction: 'in', channel: 'app', authorType: 'customer', authorName: ticket.name, body,
+  });
+  const settings = await domain.getSettings();
+  await db.q(
+    `insert into notifications (kind, ticket_id, target_role, title, body, url, sound)
+     values ('customer_message', $1, 'admin', $2, $3, $4, $5)`,
+    [ticket.id, `رسالة من ${ticket.name} · بلاغ ${ticket.number}`, body.slice(0, 140), `/admin.html?t=${ticket.number}`, settings.sounds.owner]
+  );
+
+  const messages = await domain.listMessages(ticket.id);
+  await domain.markMessagesRead(ticket.id, 'customer');
+  res.status(201).json({ ok: true, messages: messages.map(domain.serializeMessage) });
 }));
 
 // ================= الإدارة =================
@@ -144,7 +173,35 @@ router.get('/admin/tickets', wrap(async (req, res) => {
 router.get('/admin/tickets/:id', wrap(async (req, res) => {
   const data = await domain.ticketWithDetails(req.params.id);
   if (!data) return res.status(404).json({ error: 'not_found' });
-  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+  const messages = await domain.listMessages(data.ticket.id);
+  await domain.markMessagesRead(data.ticket.id, 'business');
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, messages) });
+}));
+
+// رد الإدارة على العميل من المحادثة. بيتبعت على واتساب لو متظبط، وأي حال بيتسجل في المحادثة.
+router.post('/admin/tickets/:id/messages', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const body = String(req.body?.body || '').trim().slice(0, 2000);
+  if (!body) return bad(res, 'empty_message');
+  const ticket = await domain.getTicketById(req.params.id);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+
+  const sent = wa.isConfigured()
+    ? await wa.sendText(ticket.phone, body, { ticketId: ticket.id })
+    : null;
+  const channel = sent && sent.ok ? 'whatsapp' : 'app';
+  await domain.addMessage(ticket.id, {
+    direction: 'out', channel, authorType: user.role === 'tech' ? 'technician' : 'admin',
+    authorName: user.name, body, waMessageId: sent && sent.id ? sent.id : null,
+  });
+
+  const messages = await domain.listMessages(ticket.id);
+  res.status(201).json({
+    ok: true,
+    delivered: Boolean(sent && sent.ok),
+    whatsapp: wa.isConfigured(),
+    messages: messages.map(domain.serializeMessage),
+  });
 }));
 
 router.patch('/admin/tickets/:id', wrap(async (req, res) => {
