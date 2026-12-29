@@ -259,6 +259,12 @@
           toast('وصلتك رسالة جديدة من الشغل.');
         }
       },
+      onSync: (data) => {
+        if (FA.applyReactions(thread, data.reactions)) {
+          const box = $('c-chat');
+          if (box) box.innerHTML = chatThread(thread, { empty: 'لسه مفيش رسايل.', perspective: 'customer', me: meOf() });
+        }
+      },
       onCatchup: (n) => {
         toast(n === 1 ? 'وصلتك رسالة من الشغل وانت مش على الصفحة.' : `وصلتك ${n} رسايل من الشغل وانت مش على الصفحة.`);
       },

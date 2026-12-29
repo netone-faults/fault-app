@@ -260,7 +260,8 @@ router.get('/public/tickets/:number/messages', wrap(async (req, res) => {
   if (!ticket) return res.status(404).json({ error: 'not_found' });
   const messages = await domain.listMessages(ticket.id, { after: afterId(req) });
   if (messages.length) await domain.markMessagesRead(ticket.id, 'customer');
-  res.json({ messages: messages.map(domain.serializeMessage) });
+  const reactions = domain.serializeReactions(await domain.listReactions(ticket.id));
+  res.json({ messages: messages.map(domain.serializeMessage), reactions });
 }));
 
 router.get('/admin/tickets', wrap(async (req, res) => {
@@ -380,7 +381,8 @@ router.get('/admin/tickets/:id/messages', wrap(async (req, res) => {
   if (!ticket) return res.status(404).json({ error: 'not_found' });
   const messages = await domain.listMessages(ticket.id, { after: afterId(req) });
   if (messages.length) await domain.markMessagesRead(ticket.id, 'business');
-  res.json({ messages: messages.map(domain.serializeMessage) });
+  const reactions = domain.serializeReactions(await domain.listReactions(ticket.id));
+  res.json({ messages: messages.map(domain.serializeMessage), reactions });
 }));
 
 router.post('/admin/tickets/:id/messages/:messageId/react', wrap(async (req, res) => {
@@ -547,7 +549,8 @@ router.get('/tech/tickets/:id/messages', wrap(async (req, res) => {
   if (!ctx) return;
   const messages = await domain.listMessages(ctx.data.ticket.id, { after: afterId(req) });
   if (messages.length) await domain.markMessagesRead(ctx.data.ticket.id, 'business');
-  res.json({ messages: messages.map(domain.serializeMessage) });
+  const reactions = domain.serializeReactions(await domain.listReactions(ctx.data.ticket.id));
+  res.json({ messages: messages.map(domain.serializeMessage), reactions });
 }));
 
 // الفني بيرد على العميل من نفس البلاغ (بتوصل لخيط المحادثة اللي العميل شايفه).

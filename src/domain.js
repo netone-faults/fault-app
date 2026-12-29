@@ -221,6 +221,27 @@ async function listMessages(ticketId, { after = 0 } = {}) {
   return rows;
 }
 
+// كل تفاعلات البلاغ — بترجع مع كل استطلاع عشان الطرف التاني يشوفها من غير refresh.
+async function listReactions(ticketId) {
+  return db.many(
+    `select r.id, r.message_id, r.actor_role, r.actor_id, r.emoji
+       from message_reactions r
+       join ticket_messages m on m.id = r.message_id
+      where m.ticket_id = $1
+      order by r.id asc`,
+    [ticketId]
+  );
+}
+
+function serializeReactions(rows) {
+  return (rows || []).map((r) => ({
+    messageId: Number(r.message_id),
+    role: r.actor_role,
+    actorId: Number(r.actor_id),
+    emoji: r.emoji,
+  }));
+}
+
 // تفاعل واحد لكل شخص على كل رسالة: نفس الرمز تاني = بيتشال، رمز مختلف = بيتبدل.
 async function toggleReaction(ticketId, messageId, { role, actorId, emoji = '👍' }) {
   const msg = await db.one('select id from ticket_messages where id = $1 and ticket_id = $2', [Number(messageId), ticketId]);
@@ -464,5 +485,5 @@ module.exports = {
   getTicketByNumber, getTicketById, ticketWithDetails,
   addMessage, listMessages, markMessagesRead, serializeMessage,
   serializeTicket, serializePublicTicket, changeStatus, assignTicket, listTickets,
-  toggleReaction,
+  toggleReaction, listReactions, serializeReactions,
 };

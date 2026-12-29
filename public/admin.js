@@ -227,6 +227,13 @@
           loadTickets(true).catch(() => {});
         }
       },
+      onSync: (data) => {
+        if (!state.detail || state.detail.id !== ticket.id) return;
+        if (FA.applyReactions(state.detail.messages, data.reactions)) {
+          const box = $('d-chat');
+          if (box) box.innerHTML = chatThread(state.detail.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() });
+        }
+      },
       onCatchup: (n) => {
         if (!state.detail || state.detail.id !== ticket.id) return;
         toast(n === 1 ? 'وصلت رسالة وانت مش على الصفحة.' : `وصل ${n} رسايل وانت مش على الصفحة.`);

@@ -895,3 +895,38 @@ test('تفاعل واحد لكل شخص: الإعجاب بيتضاف وبيتش�
   const bad = await call(`/api/admin/tickets/${ticket.id}/messages/999999/react`, { method: 'POST', cookie: adminCookie, body: { emoji: '👍' } });
   assert.equal(bad.status, 404);
 });
+
+// التفاعل لازم يوصل للطرف التاني من غير ما يعمل refresh: بييجي مع كل استطلاع.
+test('الإعجاب بيظهر في استطلاع الطرف التاني حتى لو الرسالة قديمة', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل لايك', phone: '01099887799', line: '714', problem: 'slow' },
+  });
+  const number = created.body.number;
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === number);
+  await call(`/api/admin/tickets/${ticket.id}/assign`, { method: 'POST', cookie: adminCookie, body: { technicianId: techIds.mahmoud } });
+  const sent = await call(`/api/admin/tickets/${ticket.id}/messages`, {
+    method: 'POST', cookie: adminCookie, body: { body: 'الفني جاي حالاً' },
+  });
+  const msg = sent.body.messages.slice(-1)[0];
+
+  // الفني بيشوف الخيط لحد آخر رسالة (مفيش جديد بعد كده)
+  const before = await call(`/api/tech/tickets/${ticket.id}/messages?after=${msg.id}`, { cookie: techCookies.mahmoud });
+  assert.equal(before.body.messages.length, 0);
+  assert.ok(Array.isArray(before.body.reactions), 'الاستطلاع لازم يرجّع التفاعلات');
+
+  // الإدارة بتعمل إعجاب على الرسالة القديمة
+  await call(`/api/admin/tickets/${ticket.id}/messages/${msg.id}/react`, { method: 'POST', cookie: adminCookie, body: { emoji: '👍' } });
+
+  // نفس الاستطلاع (مفيش رسايل جديدة) لازم يرجّع الإعجاب
+  const after = await call(`/api/tech/tickets/${ticket.id}/messages?after=${msg.id}`, { cookie: techCookies.mahmoud });
+  assert.equal(after.body.messages.length, 0);
+  const hit = after.body.reactions.find((r) => Number(r.messageId) === Number(msg.id));
+  assert.ok(hit, 'الإعجاب لازم يظهر للفني من غير refresh');
+  assert.equal(hit.role, 'admin');
+
+  // ولما الفني يشيل إيده، الطرف التاني لازم يشوف إنه اتشال
+  await call(`/api/admin/tickets/${ticket.id}/messages/${msg.id}/react`, { method: 'POST', cookie: adminCookie, body: { emoji: '👍' } });
+  const gone = await call(`/api/tech/tickets/${ticket.id}/messages?after=${msg.id}`, { cookie: techCookies.mahmoud });
+  assert.equal(gone.body.reactions.filter((r) => Number(r.messageId) === Number(msg.id)).length, 0);
+});

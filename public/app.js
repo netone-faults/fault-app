@@ -560,6 +560,28 @@ window.FA = (function () {
     }).join('');
   }
 
+  // التفاعلات بتيجي مع كل استطلاع كخريطة كاملة، فبنطبّقها على الرسايل اللي عندنا
+  // أصلاً (الرسالة القديمة ممكن حد يعمل عليها إعجاب بعدين). بترجع true لو فيه تغيير.
+  function applyReactions(messages, reactions) {
+    if (!Array.isArray(messages) || !Array.isArray(reactions)) return false;
+    const byMessage = new Map();
+    reactions.forEach((r) => {
+      const key = Number(r.messageId);
+      if (!byMessage.has(key)) byMessage.set(key, []);
+      byMessage.get(key).push({ role: r.role, actorId: Number(r.actorId), emoji: r.emoji });
+    });
+    const sig = (list) => (list || []).map((x) => `${x.role}:${x.actorId}:${x.emoji}`).sort().join(',');
+    let changed = false;
+    messages.forEach((m) => {
+      const next = byMessage.get(Number(m.id)) || [];
+      if (sig(m.reactions) !== sig(next)) {
+        m.reactions = next;
+        changed = true;
+      }
+    });
+    return changed;
+  }
+
   // ضغطة على 👍 أو «رد» جوه الخيط (تفويض واحد بدل ما نربط كل رسالة لوحدها).
   function wireChatActions(box, { onReact, onReply } = {}) {
     if (!box) return;
@@ -596,7 +618,7 @@ window.FA = (function () {
   // بيقف خالص والتاب مش ظاهر، وبيبطّأ لو مفيش حركة، عشان ميزحمش السيرفر.
   // بيتابع المحادثة لوحدها. التاب المخفي بيفضل بيسأل بس على مهله (مش بيقف خالص)،
   // وأول ما يرجع ظاهر بيلحق فورًا ويقول اللي فاته.
-  function liveMessages({ url, after = 0, onNew, onCatchup, activeMs = 5000, idleMs = 10000, hiddenMs = 8000 }) {
+  function liveMessages({ url, after = 0, onNew, onSync, onCatchup, activeMs = 5000, idleMs = 10000, hiddenMs = 8000 }) {
     let last = Number(after) || 0;
     let timer = null;
     let stopped = false;
@@ -610,6 +632,7 @@ window.FA = (function () {
       try {
         const data = await api(`${url}${join()}after=${last}`);
         const fresh = (data && data.messages) || [];
+        if (onSync) onSync(data || {});
         if (fresh.length) {
           last = fresh[fresh.length - 1].id;
           quiet = 0;
@@ -659,6 +682,6 @@ window.FA = (function () {
     pushSupported, pushStatus, enablePush, disablePush, registerWorker, isIos, standalone,
     syncPush, pushTest, pushServerStatus, endpointTail, installAvailable, promptInstall,
     subscribeTicketPush, ticketPushStatus, ticketPushTest,
-    chip, timeline, waLink, chatThread, liveMessages, wireChatActions, makeReplier,
+    chip, timeline, waLink, chatThread, liveMessages, wireChatActions, makeReplier, applyReactions,
   };
 })();
