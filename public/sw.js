@@ -4,7 +4,7 @@
    service worker ده حتى لو مفيش صفحة مفتوحة ← هنا بنطلع الإشعار.
    الصوت والاهتزاز بتاع الإشعار بيتحكموا من إعدادات أندرويد (قناة إشعارات التطبيق). */
 
-const VERSION = 'v3';
+const VERSION = 'v4';
 const DEFAULT_TAG = 'fault-app';
 
 self.addEventListener('install', () => { self.skipWaiting(); });
@@ -65,6 +65,15 @@ async function showPush(data) {
 
 self.addEventListener('push', (event) => {
   const data = parsePush(event);
+  // الصفحة المفتوحة تعرف فورًا إن فيه رسالة جديدة، من غير ما تستنى الاستطلاع الجاي.
+  event.waitUntil((async () => {
+    try {
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      clients.forEach((client) => {
+        try { client.postMessage({ type: 'push', ticketId: data.ticketId || null, kind: data.kind || null }); } catch (e) { /* ignore */ }
+      });
+    } catch (e) { /* ignore */ }
+  })());
   event.waitUntil(showPush(data).catch((err) => {
     // لو الإشعار فشل لأي سبب، منسيبش الحدث من غير إشعار خالص.
     return self.registration.showNotification(data.title || 'بلاغ جديد', {

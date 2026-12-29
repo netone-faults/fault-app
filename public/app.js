@@ -521,7 +521,7 @@ window.FA = (function () {
   // بيقف خالص والتاب مش ظاهر، وبيبطّأ لو مفيش حركة، عشان ميزحمش السيرفر.
   // بيتابع المحادثة لوحدها. التاب المخفي بيفضل بيسأل بس على مهله (مش بيقف خالص)،
   // وأول ما يرجع ظاهر بيلحق فورًا ويقول اللي فاته.
-  function liveMessages({ url, after = 0, onNew, onCatchup, activeMs = 8000, idleMs = 60000, hiddenMs = 20000 }) {
+  function liveMessages({ url, after = 0, onNew, onCatchup, activeMs = 5000, idleMs = 10000, hiddenMs = 8000 }) {
     let last = Number(after) || 0;
     let timer = null;
     let stopped = false;
@@ -552,11 +552,28 @@ window.FA = (function () {
       if (caught && onCatchup) onCatchup(caught);
       tick();
     }
+    // لما إشعار يوصّل للجهاز، الصفحة المفتوحة تسحب الجديد على طول.
+    function onSwMessage(event) {
+      if (stopped) return;
+      if (!event.data || event.data.type !== 'push') return;
+      clearTimeout(timer);
+      tick();
+    }
     document.addEventListener('visibilitychange', onVisible);
+    if (navigator.serviceWorker && navigator.serviceWorker.addEventListener) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
     tick();
     return {
       setLast(id) { const n = Number(id); if (n > last) last = n; },
-      stop() { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible); },
+      stop() {
+        stopped = true;
+        clearTimeout(timer);
+        document.removeEventListener('visibilitychange', onVisible);
+        if (navigator.serviceWorker && navigator.serviceWorker.removeEventListener) {
+          navigator.serviceWorker.removeEventListener('message', onSwMessage);
+        }
+      },
     };
   }
 
