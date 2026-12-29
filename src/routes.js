@@ -312,6 +312,19 @@ async function notifyReaction({ ticket, role, actorName, emoji, result }) {
 // أي رسالة في خيط البلاغ بترن اللي بيستقبلها: رسالة الفني بترن الإدارة، ورسالة
 // الإدارة بترن الفني المسؤول. العميل بيتسجل له إشعار في الراوت نفسه (مع رد
 // الإدارة ورد الفني). الصوت هو نفس صوت التنبيه اللي كل دور متعوّد عليه.
+// لما واتساب يرفض يبعت الرد للعميل، بنسجّل السبب في سجل البلاغ (الإدارة بس شايفة)
+// عشان نعرف نظبطه بدل ما الرسالة تفضل في التطبيق من غير ما حد يعرف ليه.
+async function noteWaFailure(ticket, sent) {
+  if (!sent || !sent.error) return;
+  try {
+    await domain.addEvent(ticket.id, {
+      type: 'note',
+      body: `واتساب مابعتش للعميل: ${String(sent.error).slice(0, 300)}`,
+      actorType: 'system', actorName: 'النظام', visible: false,
+    });
+  } catch (err) { /* سجل البلاغ مش هيمنع الرد نفسه */ }
+}
+
 async function notifyStaffChat({ ticket, from, authorName, body }) {
   const settings = await domain.getSettings();
   const who = String(authorName || '').trim() || 'الشغل';
@@ -428,12 +441,14 @@ router.post('/admin/tickets/:id/messages', wrap(async (req, res) => {
   // والفني المسؤول عن البلاغ بيترن هو كمان إن الإدارة ردت.
   await notifyStaffChat({ ticket, from: 'admin', authorName: user.name, body });
   push.notifyPending();
+  await noteWaFailure(ticket, sent);
 
   const messages = await domain.listMessages(ticket.id);
   res.status(201).json({
     ok: true,
     delivered: Boolean(sent && sent.ok),
     whatsapp: wa.isConfigured(),
+    waError: (sent && sent.error) || null,
     messages: messages.map(domain.serializeMessage),
   });
 }));
@@ -1198,12 +1213,14 @@ router.post('/tech/tickets/:id/messages', wrap(async (req, res) => {
   );
   await notifyStaffChat({ ticket, from: 'tech', authorName: ctx.user.name, body });
   push.notifyPending();
+  await noteWaFailure(ticket, sent);
 
   const messages = await domain.listMessages(ticket.id);
   res.status(201).json({
     ok: true,
     delivered: Boolean(sent && sent.ok),
     whatsapp: wa.isConfigured(),
+    waError: (sent && sent.error) || null,
     messages: messages.map(domain.serializeMessage),
   });
 }));

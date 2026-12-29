@@ -676,7 +676,9 @@
         if (livePoll && data.messages && data.messages.length) livePoll.setLast(data.messages[data.messages.length - 1].id);
         toast(data.delivered
           ? 'الرد اتبعت على واتساب.'
-          : (data.whatsapp ? 'الرد اتسجل، بس الإرسال على واتساب فشل.' : 'الرد اتسجل. العميل هيشوفه في صفحة متابعة البلاغ.'));
+          : (data.waError
+            ? `الرد اتسجل على البلاغ، بس واتساب رفض الإرسال: ${String(data.waError).slice(0, 120)}`
+            : (data.whatsapp ? 'الرد اتسجل، بس الإرسال على واتساب فشل.' : 'الرد اتسجل. العميل هيشوفه في صفحة متابعة البلاغ.')));
       } catch (e) { btn.disabled = false; toast('الرد ماحصلش. جرب تاني.'); }
     }
 
