@@ -152,14 +152,79 @@ async function notifyAssigned(ticket, tech) {
   return sent;
 }
 
+// آخر واحد قفل البلاغ: فني ولا إدارة. منه بنعرف اسم الفني اللي يتحط في الرسالة.
+async function closerOf(ticketId) {
+  return db.one(
+    `select actor_type, actor_name from ticket_events
+      where ticket_id = $1 and type = 'status' and status = 'fixed'
+      order by created_at desc, id desc limit 1`,
+    [ticketId]
+  );
+}
+
+function closeNoticeText(ticket, closer) {
+  const techName = closer && closer.actor_type === 'technician' ? closer.actor_name : null;
+  return [
+    `تم إصلاح العطل بتاع بلاغ رقم ${ticket.number}.`,
+    techName ? `الفني: ${techName}` : '',
+    'لو المشكلة رجعت تاني، رد على الرسالة دي وهنعملك بلاغ جديد على طول.',
+  ].filter(Boolean).join('\n');
+}
+
+// رسالة القفل للعميل: مرة واحدة بس لكل بلاغ، وعلى رقم صاحب البلاغ هو.
+// الحجز في قاعدة البيانات هو اللي بيمنع التكرار: لو اتنين قفلوا البلاغ في نفس
+// اللحظة (أو ضغطوا الزرار مرتين) واحد بس بياخد الحجز، والتاني بيرجع
+// already_sent ومش بيتبعت حاجة. لو الإرسال فشل أو الواتساب مش متوصل، الحجز
+// بيتفك والسبب بيتسجل، عشان الرسالة تتحاول تاني بعدين من غير ما تتكرر.
 async function notifyFixed(ticket) {
-  const text = `تم إصلاح العطل بتاع بلاغ رقم ${ticket.number}. لو المشكلة رجعت، ابعتلنا هنا على طول.`;
+  const settings = await domain.getSettings();
+  if (settings.notify_whatsapp_on_close === false) {
+    return { skipped: true, reason: 'disabled' };
+  }
+
+  const claim = await db.one(
+    `update tickets set fixed_notice_claimed_at = now()
+      where id = $1 and fixed_notice_sent_at is null
+        and (fixed_notice_claimed_at is null or fixed_notice_claimed_at < now() - interval '5 minutes')
+      returning id`,
+    [ticket.id]
+  );
+  if (!claim) {
+    const row = await db.one('select fixed_notice_sent_at from tickets where id = $1', [ticket.id]);
+    return { skipped: true, reason: row && row.fixed_notice_sent_at ? 'already_sent' : 'in_progress' };
+  }
+
+  const closer = await closerOf(ticket.id);
+  const text = closeNoticeText(ticket, closer);
   const sent = await sendText(ticket.phone, text, { ticketId: ticket.id });
-  await domain.addMessage(ticket.id, {
-    direction: 'out', channel: 'whatsapp', authorType: 'system', authorName: null,
-    body: text, waMessageId: sent && sent.id ? sent.id : null,
+
+  if (sent && sent.ok) {
+    await db.q(
+      `update tickets set fixed_notice_sent_at = now(), fixed_notice_claimed_at = null, fixed_notice_error = null
+        where id = $1`,
+      [ticket.id]
+    );
+    // الرسالة بتتسجل في محادثة البلاغ بالقناة اللي خرجت عليها فعلًا (واتساب).
+    await domain.addMessage(ticket.id, {
+      direction: 'out', channel: 'whatsapp', authorType: 'system',
+      authorName: settings.business_name || null, body: text,
+      waMessageId: sent.id || null,
+    }).catch(() => {});
+    return { ok: true, id: sent.id || null, text };
+  }
+
+  const reason = sent && sent.skipped ? 'whatsapp_not_configured' : String((sent && sent.error) || 'send_failed');
+  await db.q(
+    `update tickets set fixed_notice_claimed_at = null, fixed_notice_error = $2 where id = $1`,
+    [ticket.id, reason.slice(0, 500)]
+  ).catch(() => {});
+  // سطر في السجل للإدارة بس، عشان مايفكرش إن العميل اتبلغ وهو مااتبعتش له حاجة.
+  await domain.addEvent(ticket.id, {
+    type: 'note',
+    body: `رسالة واتساب للعميل بالقفل مابعتتش — ${reason === 'whatsapp_not_configured' ? 'الواتساب مش متوصل على السيرفر' : reason}`,
+    actorType: 'system', visible: false,
   }).catch(() => {});
-  return sent;
+  return { skipped: Boolean(sent && sent.skipped), reason };
 }
 
 async function findOpenTicket(phone) {

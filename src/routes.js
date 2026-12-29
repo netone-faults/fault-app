@@ -555,9 +555,33 @@ router.post('/admin/tickets/:id/status', wrap(async (req, res) => {
     action: status === 'fixed' ? 'closed' : 'status',
     detail: domain.STATUS_LABEL[status] || status,
   });
-  if (status === 'fixed') wa.notifyFixed(updated).catch(() => {});
+  // رسالة واتساب للعميل بالقفل. notifyFixed بيرجع notice فيها لو الرسالة
+  // اتبعتت (ok) أو ليه ماتبعتتش (reason)، عشان الشاشة تقول الحقيقة.
+  const notice = status === 'fixed'
+    ? await wa.notifyFixed(updated).catch((err) => ({ error: err.message }))
+    : null;
   const data = await domain.ticketWithDetails(updated.id);
-  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages), notice });
+}));
+
+// إعادة إرسال رسالة القفل للعميل: البلاغ اتقفل والواتساب مكانش متوصل،
+// أو الإرسال فشل. الرسالة بتروح مرة واحدة بس — لو اتبعتت قبل كده بنرفض.
+router.post('/admin/tickets/:id/close-notice', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const ticket = await domain.getTicketById(req.params.id);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  if (ticket.status !== 'fixed') return res.status(409).json({ error: 'not_closed' });
+  if (ticket.fixed_notice_sent_at) return res.status(409).json({ error: 'already_sent' });
+  if (!wa.isConfigured()) return res.status(409).json({ error: 'whatsapp_not_configured' });
+  const notice = await wa.notifyFixed(ticket);
+  if (notice && notice.reason === 'already_sent') return res.status(409).json({ error: 'already_sent' });
+  if (!notice || !notice.ok) return res.status(502).json({ error: 'send_failed', detail: notice && notice.reason });
+  await domain.logActivity({
+    adminId: user.id, adminName: user.name, ticketId: ticket.id, ticketNumber: ticket.number,
+    action: 'close_notice', detail: 'رسالة القفل اتبعتت للعميل على واتساب',
+  });
+  const data = await domain.ticketWithDetails(ticket.id);
+  res.json({ ok: true, notice, ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
 }));
 
 router.post('/admin/tickets/:id/note', wrap(async (req, res) => {
@@ -821,6 +845,7 @@ router.patch('/admin/settings', wrap(async (req, res) => {
   if (typeof body.admin_phone === 'string') patch.admin_phone = domain.normalizePhone(body.admin_phone);
   if (typeof body.alert_enabled === 'boolean') patch.alert_enabled = body.alert_enabled;
   if (typeof body.notify_whatsapp_on_new === 'boolean') patch.notify_whatsapp_on_new = body.notify_whatsapp_on_new;
+  if (typeof body.notify_whatsapp_on_close === 'boolean') patch.notify_whatsapp_on_close = body.notify_whatsapp_on_close;
   if (typeof body.auto_reply === 'string') patch.auto_reply = body.auto_reply.trim().slice(0, 500);
   // الشعار بيتحفظ في صف مستقل (مش جوه إعدادات التطبيق) عشان ميتقراش مع كل طلب.
   let logoChanged = false;
@@ -1083,13 +1108,15 @@ router.post('/tech/tickets/:id/status', wrap(async (req, res) => {
   const updated = await domain.changeStatus(ctx.data.ticket.id, status, {
     actorType: 'technician', actorId: ctx.user.id, actorName: ctx.user.name, note: req.body?.note || null,
   });
-  if (status === 'fixed') wa.notifyFixed(updated).catch(() => {});
+  const notice = status === 'fixed'
+    ? await wa.notifyFixed(updated).catch((err) => ({ error: err.message }))
+    : null;
   // الإدارة تترن لما الفني يبدأ الشغل أو يقفل البلاغ (وقفل البلاغ مبيتبعتش له إشعار تاني من changeStatus).
   if (status !== before && TECH_ACTIVITY[status]) {
     await notifyTechActivity({ ticket: updated, action: status, actorName: ctx.user.name });
   }
   const data = await domain.ticketWithDetails(updated.id);
-  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages), notice });
 }));
 
 router.post('/tech/tickets/:id/note', wrap(async (req, res) => {

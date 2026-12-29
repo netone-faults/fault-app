@@ -122,6 +122,13 @@ a { color: inherit; }
 textarea.fa-input { min-height: 88px; padding: 12px 14px; line-height: 24px; resize: vertical; }
 .fa-error { margin: 0; font-size: 13px; line-height: 20px; color: var(--ds-red); }
 .fa-hint { margin: 0; font-size: 12px; line-height: 18px; color: var(--ds-ink-3); }
+/* مفتاح اختيار (زي «ابعت رسالة واتساب للعميل لما البلاغ يتقفل») */
+.fa-check {
+  display: flex; align-items: center; gap: 10px; min-height: 44px;
+  font-size: 14px; line-height: 22px; color: var(--ds-ink); cursor: pointer;
+}
+.fa-check input { width: 20px; height: 20px; margin: 0; accent-color: var(--brand-2); flex: none; }
+
 
 .fa-options { display: flex; flex-direction: column; gap: 8px; }
 .fa-option {

@@ -25,6 +25,8 @@ const DEFAULT_SETTINGS = {
   alert_enabled: true,
   sounds: { owner: 'alarm', tech: 'alarm', closed: 'chime' },
   notify_whatsapp_on_new: true,
+  // رسالة واتساب للعميل لما بلاغه يتقفل («العطل اتصلّح»).
+  notify_whatsapp_on_close: true,
   auto_reply: 'تم استلام العطل، هيتم التواصل معاك في أقرب وقت.',
 };
 
@@ -160,6 +162,7 @@ const ACTIVITY_LABEL = {
   replied: 'رد على العميل',
   status: 'غيّر الحالة',
   closed: 'قفل البلاغ',
+  close_notice: 'بعت رسالة القفل للعميل',
   note: 'كتب ملاحظة داخلية',
   edit: 'عدّل بيانات البلاغ',
   admin_added: 'ضاف أدمن',
@@ -575,6 +578,12 @@ function serializeTicket(ticket, events = [], technician = null, messages = []) 
       presence: technician.presence || null,
     } : null,
     messages: messages.map(serializeMessage),
+    // رسالة واتساب بالقفل: اتبعتت امتى، ولو ماخرجتش ليه — عشان الإدارة تشوف
+    // الحقيقة وتقدر تبعتها بزرار لو الواتساب اتوصل بعد ما البلاغ اتقفل.
+    closeNotice: ticket.status === 'fixed' ? {
+      sentAt: ticket.fixed_notice_sent_at || null,
+      error: ticket.fixed_notice_error || null,
+    } : null,
     // سجل البلاغ كامل بتاريخه ووقته — بيفضل موجود بعد القفل.
     history: buildHistory(events, messages),
     events: events.map((e) => ({

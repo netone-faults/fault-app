@@ -422,6 +422,38 @@
     return 'بيرن دلوقتي — الفني لسه ماردّش.';
   }
 
+  // رسالة واتساب للعميل لما البلاغ يتقفل: اتبعتت ولا لسه. لو ماخرجتش،
+  // فيه زرار يبعتها دلوقتي (بعد ما الواتساب يتوصل، مثلًا).
+  function closeNoticeReason(code) {
+    if (!code) return '';
+    if (code === 'whatsapp_not_configured') return 'الواتساب مش متوصل على السيرفر';
+    return 'الإرسال فشل';
+  }
+
+  function closeNoticeRow(ticket) {
+    if (!ticket || ticket.status !== 'fixed') return '';
+    const notice = ticket.closeNotice || {};
+    if (notice.sentAt) {
+      return `<p class="fa-hint" id="d-close-notice">رسالة واتساب بالقفل اتبعتت للعميل ${esc(fmtTime(notice.sentAt))}.</p>`;
+    }
+    const why = closeNoticeReason(notice.error);
+    return `<div class="fa-row" id="d-close-notice">
+        <button type="button" class="fa-btn fa-btn-sm" id="d-close-send">ابعت رسالة القفل للعميل</button>
+        <span class="fa-hint">الرسالة دي لسه ماتبعتتش${why ? ` (${esc(why)})` : ''}. بتقول للعميل إن العطل اتصلّح.</span>
+      </div>`;
+  }
+
+  // كلام الإقفال على الشاشة: بيقول الحقيقة — رسالة الواتساب اتبعتت ولا لأ وليه.
+  function closeToast(status, notice) {
+    if (status !== 'fixed') return 'الحالة اتحدثت.';
+    if (!notice) return 'البلاغ اتقفل.';
+    if (notice.ok) return 'البلاغ اتقفل، واتبعتت رسالة واتساب للعميل.';
+    if (notice.reason === 'already_sent') return 'البلاغ مقفول، والرسالة كانت اتبعتت للعميل قبل كده.';
+    if (notice.reason === 'whatsapp_not_configured') return 'البلاغ اتقفل. الواتساب مش متوصل، فالعميل مبلغش.';
+    if (notice.reason === 'disabled') return 'البلاغ اتقفل (رسالة الواتساب متقفولة من الإعدادات).';
+    return 'البلاغ اتقفل، بس رسالة الواتساب مابعتتش.';
+  }
+
   // رقم الفني محفوظ أرقام بس (20 + الرقم)، فبنعرضه وبنطلبه بالشكل الدولي.
   function phoneLabel(phone) {
     const d = String(phone || '').replace(/[^0-9]/g, '');
@@ -506,6 +538,7 @@
 
         <p class="fa-label">الحالة</p>
         <div class="fa-statusbar" id="d-status">${statusButtons}</div>
+        ${closeNoticeRow(ticket)}
 
         <p class="fa-label">ملاحظة داخلية (مش بتظهر للعميل)</p>
         <textarea class="fa-input" id="d-note" rows="2" placeholder="مثال: العميل مش بيرد"></textarea>
@@ -616,11 +649,33 @@
         try {
           const data = await api(`/api/admin/tickets/${ticket.id}/status`, { method: 'POST', body: { status: btn.dataset.status } });
           setDetail(data.ticket);
+          // رسالة القفل بتتسجل في المحادثة، فالتفاصيل اللي رجعت فيها الرسالة الجديدة.
+          // بنقول للمتابع الحيّ إنه شافها، عشان مايحطهاش تاني في الخيط.
+          const sent = data.ticket.messages || [];
+          if (state.live && sent.length) state.live.setLast(sent[sent.length - 1].id);
           loadTickets(true).catch(() => {});
-          toast('الحالة اتحدثت.');
+          toast(closeToast(btn.dataset.status, data.notice));
         } catch (e) { toast('مش قادر أغيّر الحالة.'); }
       });
     });
+
+    const closeSend = $('d-close-send');
+    if (closeSend) {
+      closeSend.addEventListener('click', async () => {
+        closeSend.disabled = true;
+        try {
+          const data = await api(`/api/admin/tickets/${ticket.id}/close-notice`, { method: 'POST' });
+          setDetail(data.ticket);
+          toast('الرسالة اتبعتت للعميل على واتساب.');
+        } catch (e) {
+          closeSend.disabled = false;
+          const code = e.data && e.data.error;
+          toast(code === 'whatsapp_not_configured'
+            ? 'الواتساب لسه مش متوصل على السيرفر، فالرسالة مابعتتش.'
+            : code === 'already_sent' ? 'الرسالة كانت اتبعتت للعميل قبل كده.' : 'الرسالة مابعتتش. جرب تاني.');
+        }
+      });
+    }
 
     $('d-note-add').addEventListener('click', async () => {
       const body = $('d-note').value.trim();
@@ -926,6 +981,7 @@
     $('s-biz').value = data.settings.business_name || '';
     $('s-phone').value = data.settings.admin_phone || '';
     $('s-reply').value = data.settings.auto_reply || '';
+    $('s-close-notice').checked = data.settings.notify_whatsapp_on_close !== false;
     $('wa-state').textContent = data.whatsappConfigured
       ? 'الواتساب متظبط على السيرفر ✓' : 'الواتساب مش متظبط على السيرفر — ضيف المتغيرات في .env.';
     renderSounds();
@@ -1104,7 +1160,7 @@
     try {
       const data = await api('/api/admin/settings', {
         method: 'PATCH',
-        body: { business_name: $('s-biz').value.trim(), admin_phone: $('s-phone').value.trim(), auto_reply: $('s-reply').value.trim() },
+        body: { business_name: $('s-biz').value.trim(), admin_phone: $('s-phone').value.trim(), auto_reply: $('s-reply').value.trim(), notify_whatsapp_on_close: $('s-close-notice').checked },
       });
       state.settings = { ...data.settings, __waConfigured: state.settings.__waConfigured };
       $('biz-name').textContent = data.settings.business_name || 'لوحة الإدارة';

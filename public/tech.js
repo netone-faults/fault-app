@@ -11,6 +11,14 @@
     return { role: 'tech', id: u && u.id ? Number(u.id) : null };
   }
 
+  // كلام الإقفال على شاشة الفني: بيقول هل العميل اتبلغ على واتساب ولا لأ.
+  function closeToast(notice) {
+    if (notice && notice.ok) return 'البلاغ اتقفل، والعميل اتبلغ على واتساب.';
+    if (notice && notice.reason === 'already_sent') return 'البلاغ اتقفل (العميل كان اتبلغ قبل كده).';
+    if (notice && notice.reason === 'whatsapp_not_configured') return 'البلاغ اتقفل. الواتساب مش متوصل، فالعميل مبلغش.';
+    return 'البلاغ اتقفل.';
+  }
+
   const state = { me: null, tickets: [], filter: 'open', detail: null, ring: localStorage.getItem('fa-ring') !== 'off', seen: new Set(), seeded: false, timer: null, sound: 'alarm', impersonating: false, presence: null };
   const ring = () => FA.play(state.sound || 'alarm');
 
@@ -584,7 +592,7 @@
           state.detail = data.ticket;
           state.detail.messages = messages;
           renderDetail(data.ticket);
-          toast(status === 'fixed' ? 'البلاغ اتقفل. العميل هيتبلغ لو الواتساب متظبط.' : 'تمام، الحالة بقت جاري العمل.');
+          toast(status === 'fixed' ? closeToast(data.notice) : 'تمام، الحالة بقت جاري العمل.');
         } catch (e) { toast('مش قادر أغيّر الحالة.'); }
       });
     });

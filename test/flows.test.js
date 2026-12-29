@@ -1536,3 +1536,152 @@ test('سجل البلاغ: كل حركة بتاريخها ووقتها ومين 
   const byName = await call('/api/admin/tickets?status=all&q=%D8%B9%D9%85%D9%8A%D9%84%20%D8%A7%D9%84%D8%B3%D8%AC%D9%84', { cookie });
   assert.ok(byName.body.tickets.some((t) => t.id === ticket.id), 'البحث بالاسم بيرجّعه');
 });
+
+// ============ 10) رسالة واتساب للعميل لما البلاغ يتقفل ============
+// الرسالة اللي بتخرج فعلًا على Graph API (مش اللي متسجلة في المحادثة بس).
+function waTextSends() {
+  return fakeGraphHits
+    .filter((h) => h.method === 'POST' && h.url.endsWith('/messages'))
+    .map((h) => { try { return JSON.parse(h.body); } catch (e) { return null; } })
+    .filter(Boolean);
+}
+
+async function ticketByNumber(number, cookie = adminCookie) {
+  const list = await call('/api/admin/tickets?status=all', { cookie });
+  return list.body.tickets.find((t) => t.number === number);
+}
+
+test('قفل البلاغ بيبعت رسالة واتساب للعميل مرة واحدة بس، باسم الفني', async () => {
+  const techLogin = await call('/api/auth/login', { headers: { 'x-forwarded-for': '203.0.113.61' }, method: 'POST', body: { role: 'tech', username: 'samy', password: 'tech1234' } });
+  assert.equal(techLogin.status, 200);
+  const samyCookie = cookieFrom(techLogin);
+
+  const created = await call('/api/public/tickets', {
+    headers: { 'x-forwarded-for': '203.0.113.61' },
+    method: 'POST', body: { force: true, name: 'عميل القفل', phone: '01099880001', line: '801', problem: 'outage' },
+  });
+  const number = created.body.number;
+  const ticket = await ticketByNumber(number);
+  await call(`/api/admin/tickets/${ticket.id}/assign`, { method: 'POST', cookie: adminCookie, body: { technicianId: techIds.samy } });
+  await call(`/api/tech/tickets/${ticket.id}/status`, { method: 'POST', cookie: samyCookie, body: { status: 'working' } });
+
+  fakeGraphHits = [];
+  const fixed = await call(`/api/tech/tickets/${ticket.id}/status`, { method: 'POST', cookie: samyCookie, body: { status: 'fixed' } });
+  assert.equal(fixed.status, 200);
+  assert.equal(fixed.body.notice.ok, true, 'رسالة القفل لازم تخرج');
+
+  const sends = waTextSends();
+  assert.equal(sends.length, 1, 'رسالة واتساب واحدة بس');
+  assert.equal(sends[0].to, '201099880001', 'على رقم صاحب البلاغ');
+  const text = sends[0].text.body;
+  assert.match(text, new RegExp(String(number)), 'فيه رقم البلاغ');
+  assert.match(text, /تم إصلاح العطل/);
+  assert.match(text, /الفني: سامي فؤاد/, 'اسم الفني اللي قفل');
+  assert.match(text, /رد على الرسالة/, 'سطر الرد لو المشكلة رجعت');
+
+  const row = await db.one('select fixed_notice_sent_at from tickets where id = $1', [ticket.id]);
+  assert.ok(row.fixed_notice_sent_at, 'وقت الإرسال متسجل على البلاغ');
+
+  const out = await db.many("select * from ticket_messages where ticket_id = $1 and direction = 'out' order by id", [ticket.id]);
+  const notices = out.filter((m) => m.channel === 'whatsapp' && /تم إصلاح العطل/.test(m.body));
+  assert.equal(notices.length, 1, 'الرسالة في محادثة البلاغ مرة واحدة');
+
+  const view = await call(`/api/public/tickets/${number}`);
+  assert.ok(view.body.ticket.messages.some((m) => /تم إصلاح العطل/.test(m.body)), 'العميل بيشوفها في صفحة المتابعة');
+
+  // قفل تاني لنفس البلاغ: مفيش رسالة تانية
+  fakeGraphHits = [];
+  const again = await call(`/api/tech/tickets/${ticket.id}/status`, { method: 'POST', cookie: samyCookie, body: { status: 'fixed' } });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.notice.reason, 'already_sent');
+  assert.equal(waTextSends().length, 0, 'البلاغ المقفول مرتين مبيتبعتش له رسالة تانية');
+  const after = await db.many("select id from ticket_messages where ticket_id = $1 and direction = 'out'", [ticket.id]);
+  assert.equal(after.length, out.length, 'مفيش رسالة زيادة في المحادثة');
+});
+
+test('قفل من الإدارة: الرسالة على رقم العميل من غير اسم فني', async () => {
+  const created = await call('/api/public/tickets', {
+    headers: { 'x-forwarded-for': '203.0.113.62' },
+    method: 'POST', body: { force: true, name: 'عميل قفل الإدارة', phone: '01099880002', line: '802', problem: 'slow' },
+  });
+  const ticket = await ticketByNumber(created.body.number);
+
+  fakeGraphHits = [];
+  const res = await call(`/api/admin/tickets/${ticket.id}/status`, { method: 'POST', cookie: adminCookie, body: { status: 'fixed' } });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.notice.ok, true);
+
+  const sends = waTextSends();
+  assert.equal(sends.length, 1, 'رسالة واحدة بس — مش لكل البلاغات');
+  assert.equal(sends[0].to, '201099880002');
+  assert.match(sends[0].text.body, /تم إصلاح العطل/);
+  assert.ok(!/الفني:/.test(sends[0].text.body), 'مفيش اسم فني لما الإدارة هي اللي قفلت');
+});
+
+test('الواتساب مش متوصل: الرسالة بتتسجل إنها مابعتتش، وتتبعت بعدين بزرار', async () => {
+  const token = process.env.WA_TOKEN;
+  try {
+    process.env.WA_TOKEN = '';
+    const created = await call('/api/public/tickets', {
+      headers: { 'x-forwarded-for': '203.0.113.63' },
+      method: 'POST', body: { force: true, name: 'عميل من غير واتساب', phone: '01099880003', line: '803', problem: 'router' },
+    });
+    const ticket = await ticketByNumber(created.body.number);
+
+    fakeGraphHits = [];
+    const res = await call(`/api/admin/tickets/${ticket.id}/status`, { method: 'POST', cookie: adminCookie, body: { status: 'fixed' } });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.notice.reason, 'whatsapp_not_configured');
+    assert.equal(waTextSends().length, 0, 'مفيش إرسال والواتساب مش متوصل');
+
+    const row = await db.one('select fixed_notice_sent_at, fixed_notice_error from tickets where id = $1', [ticket.id]);
+    assert.equal(row.fixed_notice_sent_at, null, 'مش متسجل إنها اتبعتت');
+    assert.equal(row.fixed_notice_error, 'whatsapp_not_configured');
+
+    const note = await db.one(
+      "select * from ticket_events where ticket_id = $1 and type = 'note' and body like '%مابعتتش%'", [ticket.id]
+    );
+    assert.ok(note, 'السجل لازم يقول إن رسالة الواتساب مابعتتش');
+    assert.equal(note.visible_to_customer, false, 'السطر ده للإدارة بس');
+
+    const detail = await call(`/api/admin/tickets/${ticket.id}`, { cookie: adminCookie });
+    assert.equal(detail.body.ticket.closeNotice.sentAt, null);
+    assert.equal(detail.body.ticket.closeNotice.error, 'whatsapp_not_configured');
+
+    // الواتساب اتوصل بعد كده: الإدارة بتبعتها بزرار، مرة واحدة بس
+    process.env.WA_TOKEN = token;
+    fakeGraphHits = [];
+    const resend = await call(`/api/admin/tickets/${ticket.id}/close-notice`, { method: 'POST', cookie: adminCookie });
+    assert.equal(resend.status, 200);
+    assert.equal(waTextSends().length, 1);
+    assert.equal(waTextSends()[0].to, '201099880003');
+    assert.ok(resend.body.ticket.closeNotice.sentAt, 'التفاصيل بقت بتقول إنها اتبعتت');
+
+    const twice = await call(`/api/admin/tickets/${ticket.id}/close-notice`, { method: 'POST', cookie: adminCookie });
+    assert.equal(twice.status, 409);
+    assert.equal(twice.body.error, 'already_sent');
+    assert.equal(waTextSends().length, 1, 'مرة واحدة بس');
+  } finally {
+    process.env.WA_TOKEN = token;
+  }
+});
+
+test('الإعدادات: رسالة القفل ممكن تتقفل من غير كود', async () => {
+  const off = await call('/api/admin/settings', { method: 'PATCH', cookie: adminCookie, body: { notify_whatsapp_on_close: false } });
+  assert.equal(off.status, 200);
+  assert.equal(off.body.settings.notify_whatsapp_on_close, false);
+  try {
+    const created = await call('/api/public/tickets', {
+      headers: { 'x-forwarded-for': '203.0.113.64' },
+      method: 'POST', body: { force: true, name: 'عميل الرسالة المقفولة', phone: '01099880004', line: '804', problem: 'other' },
+    });
+    const ticket = await ticketByNumber(created.body.number);
+    fakeGraphHits = [];
+    const res = await call(`/api/admin/tickets/${ticket.id}/status`, { method: 'POST', cookie: adminCookie, body: { status: 'fixed' } });
+    assert.equal(res.body.notice.reason, 'disabled');
+    assert.equal(waTextSends().length, 0, 'مفيش رسالة والاختيار مقفول');
+  } finally {
+    const on = await call('/api/admin/settings', { method: 'PATCH', cookie: adminCookie, body: { notify_whatsapp_on_close: true } });
+    assert.equal(on.body.settings.notify_whatsapp_on_close, true);
+  }
+});
