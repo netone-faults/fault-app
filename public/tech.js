@@ -11,7 +11,7 @@
     return { role: 'tech', id: u && u.id ? Number(u.id) : null };
   }
 
-  const state = { me: null, tickets: [], filter: 'open', detail: null, ring: localStorage.getItem('fa-ring') !== 'off', seen: new Set(), seeded: false, timer: null, sound: 'alarm', impersonating: false };
+  const state = { me: null, tickets: [], filter: 'open', detail: null, ring: localStorage.getItem('fa-ring') !== 'off', seen: new Set(), seeded: false, timer: null, sound: 'alarm', impersonating: false, presence: null };
   const ring = () => FA.play(state.sound || 'alarm');
 
   // ===== رنة من الإدارة: موبايل الفني يرن زي مكالمة جاية =====
@@ -317,9 +317,43 @@
   });
 
   $('logout').addEventListener('click', async () => {
+    presenceAway();
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
     location.reload();
   });
+
+  // ===== الحضور: الإدارة بتشوف «أونلاين» طول ما الصفحة دي مفتوحة =====
+  // نبضة كل نص دقيقة. الصفحة اللي في الخلفية المتصفح بيبطّأ مؤقتها لحد دقيقة
+  // تقريبًا، فالسيرفر بيعتبره أونلاين لو آخر نبضة في آخر ٩٠ ثانية. وأول ما
+  // الصفحة تقفل بنقوله على طول بدل ما نستنى النبضة تقدم.
+  const PRESENCE_MS = 30000;
+  let presenceTimer = null;
+
+  async function presencePing() {
+    try {
+      const data = await api('/api/tech/presence', { method: 'POST', body: {} });
+      state.presence = (data && data.presence) || null;
+    } catch (e) { /* الشبكة قطعت — النبضة الجاية بتحاول تاني */ }
+  }
+
+  function presenceStart() {
+    presenceStop();
+    presencePing();
+    presenceTimer = setInterval(presencePing, PRESENCE_MS);
+  }
+
+  function presenceStop() {
+    if (presenceTimer) { clearInterval(presenceTimer); presenceTimer = null; }
+  }
+
+  function presenceAway() {
+    presenceStop();
+    // sendBeacon بيشتغل حتى لو الصفحة بتتقفل، وبياخد الكوكي معاه لأنه نفس الموقع.
+    try { navigator.sendBeacon && navigator.sendBeacon('/api/tech/presence/away'); } catch (e) { /* ignore */ }
+  }
+
+  window.addEventListener('pagehide', presenceAway);
+  window.addEventListener('pageshow', () => { presenceStart(); });
 
   async function enterApp() {
     $('login-view').hidden = true;
@@ -332,6 +366,7 @@
     } catch (e) { /* ignore */ }
     if (state.impersonating) { $('imp-banner').hidden = false; $('imp-name').textContent = state.me.name; await loadImpSettings(); }
     FA.registerWorker();
+    presenceStart();
     FA.syncPush().then(() => renderPush()).catch(() => {});
     navigator.serviceWorker?.addEventListener('message', (event) => {
       if (event.data && event.data.type === 'fa-push') {
@@ -352,7 +387,10 @@
     // رنة كانت مستنية والتطبيق كان مقفول؟ نكمّلها دلوقتي.
     await checkPendingRing();
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') checkPendingRing().catch(() => {});
+      if (document.visibilityState === 'visible') {
+        presencePing();
+        checkPendingRing().catch(() => {});
+      }
     });
     state.timer = setInterval(() => {
       checkPendingRing().catch(() => {});

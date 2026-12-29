@@ -34,6 +34,10 @@
   --st-dispatched-bg: #e2ecfb; --st-dispatched-fg: #2b4a85; --st-dispatched-bar: #3b6fd4;
   --st-working-bg: #efe7fb; --st-working-fg: #5a2f9e; --st-working-bar: #7b4fd0;
   --st-fixed-bg: #ddf3e3; --st-fixed-fg: #14612f; --st-fixed-bar: #1f8a4c;
+  /* حضور الفني: أخضر أونلاين، رمادي أوفلاين، أصفر لما صفحته مفتوحة والإشعارات مقفولة */
+  --pr-online-bg: #ddf3e3; --pr-online-fg: #14612f; --pr-online-dot: #1f8a4c;
+  --pr-offline-bg: #eceeed; --pr-offline-fg: #56645f; --pr-offline-dot: #8a9a94;
+  --pr-warn-bg: #fdf1d6; --pr-warn-fg: #7a4f00; --pr-warn-dot: #d99b1e;
   --banner-grad: linear-gradient(135deg, #b3261e 0%, #8d1a14 100%);
   --shadow-alarm: 0 14px 28px -16px rgba(179, 38, 30, .9);
   --bubble-out-bg: linear-gradient(180deg, #e2f2ea 0%, #d8ece2 100%);
@@ -144,6 +148,20 @@ textarea.fa-input { min-height: 88px; padding: 12px 14px; line-height: 24px; res
 .fa-chip-fixed { background: var(--st-fixed-bg); color: var(--st-fixed-fg); }
 /* نقطة صغيرة بلون الحالة جوه الشريحة — الحالة تبان من نظرة */
 .fa-chip::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-inline-end: 6px; }
+
+/* حضور الفني: نقطة ملوّنة + الكلمة، تبان من نظرة */
+.fa-presence {
+  display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px;
+  border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1;
+  white-space: nowrap; vertical-align: middle;
+}
+.fa-presence-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.fa-presence.is-online { background: var(--pr-online-bg); color: var(--pr-online-fg); }
+.fa-presence.is-online .fa-presence-dot { background: var(--pr-online-dot); box-shadow: 0 0 0 3px rgba(31, 138, 76, .2); }
+.fa-presence.is-offline { background: var(--pr-offline-bg); color: var(--pr-offline-fg); }
+.fa-presence.is-offline .fa-presence-dot { background: var(--pr-offline-dot); }
+.fa-presence.is-warn { background: var(--pr-warn-bg); color: var(--pr-warn-fg); }
+.fa-presence.is-warn .fa-presence-dot { background: var(--pr-warn-dot); box-shadow: 0 0 0 3px rgba(217, 155, 30, .2); }
 
 .fa-card {
   display: flex; flex-direction: column; gap: 14px; margin-block: 12px; padding: 16px;

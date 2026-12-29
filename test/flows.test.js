@@ -1294,3 +1294,102 @@ test('«بدأت الشغل»: الإشعار بيتبعت في نفس الطل�
   assert.ok(kinds.includes('tech_working'), 'سطر «بدأ الشغل» معاه نوعه');
   assert.ok(kinds.includes('tech_fixed'), 'سطر «قفل البلاغ» معاه نوعه');
 });
+
+// ============ حضور الفني: أونلاين / أوفلاين ============
+function techSubscription(path) {
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.generateKeys();
+  return {
+    endpoint: `${process.env.FAKE_PUSH_URL}/push/${path}`,
+    keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') },
+  };
+}
+
+test('حضور الفني: نبضة الصفحة بتخليه أونلاين، وقفل الصفحة بيرجّعه أوفلاين', async () => {
+  // جهاز إشعارات مسجل للفني
+  const sub = await call('/api/push/subscribe', {
+    method: 'POST', cookie: techCookies.mahmoud, body: { subscription: techSubscription('tech-presence') },
+  });
+  assert.equal(sub.status, 201);
+
+  const team = async () => {
+    const res = await call('/api/admin/technicians', { cookie: adminCookie });
+    assert.equal(res.status, 200);
+    return res.body.technicians.find((t) => Number(t.id) === techIds.mahmoud);
+  };
+
+  // لسه مفتحش صفحته
+  const before = await team();
+  assert.equal(before.presence.state, 'offline');
+  assert.equal(before.presence.lastSeenAt, null);
+  assert.ok(before.presence.pushDevices >= 1, 'جهاز الإشعارات المسجل بيتحسب');
+
+  // نبضة = أونلاين
+  const ping = await call('/api/tech/presence', { method: 'POST', cookie: techCookies.mahmoud, body: {} });
+  assert.equal(ping.status, 200);
+  assert.equal(ping.body.presence.state, 'online');
+  const online = await team();
+  assert.equal(online.presence.state, 'online');
+  assert.equal(online.presence.online, true);
+  assert.ok(online.presence.secondsAgo <= 2, 'النبضة لسه جديدة');
+
+  // حضور الفريق في استعلام لوحده (اللي صفحة الفريق بتسأله كل شوية)
+  const quick = await call('/api/admin/presence', { cookie: adminCookie });
+  assert.equal(quick.status, 200);
+  assert.equal(quick.body.presence[techIds.mahmoud].state, 'online');
+
+  // تفاصيل البلاغ فيها حضور الفني المسؤول، والاستطلاع كمان
+  // (بنستخدم بلاغ متبعت لمحمود خلاص بدل ما نعمل بلاغ جديد — الطلبات العامة محدودة).
+  const mine = await db.one(
+    'select id from tickets where technician_id = $1 order by id desc limit 1', [techIds.mahmoud]
+  );
+  assert.ok(mine, 'لازم يكون فيه بلاغ متبعت لمحمود');
+  const ticket = { id: Number(mine.id) };
+  const detail = await call(`/api/admin/tickets/${ticket.id}`, { cookie: adminCookie });
+  assert.equal(detail.body.ticket.technician.presence.state, 'online', 'كارت «الفني المسؤول» بيوري الحضور');
+
+  const poll = await call(`/api/admin/tickets/${ticket.id}/messages`, { cookie: adminCookie });
+  assert.equal(poll.body.techPresence.state, 'online', 'الاستطلاع بيجيب الحضور عشان يتحدّث من غير ريفريش');
+
+  // إشعارات موبايله اتشالت: صفحته مفتوحة بس مش هيرن
+  await db.q(`delete from push_subscriptions where role = 'tech' and subject_id = $1`, [techIds.mahmoud]);
+  const quiet = await call('/api/tech/presence', { method: 'POST', cookie: techCookies.mahmoud, body: {} });
+  assert.equal(quiet.body.presence.state, 'no_push', 'صفحته مفتوحة بس الإشعارات مقفولة — مش أونلاين كامل');
+  assert.equal((await team()).presence.state, 'no_push');
+
+  // الصفحة اتقفلت
+  const away = await call('/api/tech/presence/away', { method: 'POST', cookie: techCookies.mahmoud, body: {} });
+  assert.equal(away.status, 200);
+  const offline = await team();
+  assert.equal(offline.presence.state, 'offline');
+  assert.ok(offline.presence.lastSeenAt, 'آخر ظهور بيتسجل');
+
+  // رجع فتح الصفحة على طول: النبضة بترجّعه أونلاين حتى لو كانت جوه ٥ ثواني
+  const back = await call('/api/tech/presence', { method: 'POST', cookie: techCookies.mahmoud, body: {} });
+  assert.equal(back.body.presence.online, true, 'النبضة بتشيل علامة القفل');
+});
+
+test('حضور الفني: نبضة قديمة بتبقى أوفلاين من غير ما الصفحة تبعت حاجة', async () => {
+  const ping = await call('/api/tech/presence', { method: 'POST', cookie: techCookies.samy, body: {} });
+  assert.equal(ping.status, 200);
+  const fresh = await call('/api/admin/presence', { cookie: adminCookie });
+  assert.equal(fresh.body.presence[techIds.samy].state, 'no_push', 'سامي مفيش إشعارات على موبايله');
+
+  // النبضة بقت أقدم من ٩٠ ثانية (زي ما الصفحة اتقفلت من غير أي إشارة)
+  await db.q(
+    `update tech_presence set last_seen_at = now() - interval '3 minutes', away_at = null where technician_id = $1`,
+    [techIds.samy]
+  );
+  const stale = await call('/api/admin/presence', { cookie: adminCookie });
+  assert.equal(stale.body.presence[techIds.samy].state, 'offline');
+  assert.ok(stale.body.presence[techIds.samy].secondsAgo >= 170);
+});
+
+test('حضور الفني: من غير تسجيل دخول فني مفيش نبضة', async () => {
+  const anon = await call('/api/tech/presence', { method: 'POST', body: {} });
+  assert.equal(anon.status, 401);
+  const asAdmin = await call('/api/tech/presence', { method: 'POST', cookie: adminCookie, body: {} });
+  assert.equal(asAdmin.status, 401, 'الأدمن مش فني');
+  const anonAway = await call('/api/tech/presence/away', { method: 'POST', body: {} });
+  assert.equal(anonAway.status, 401);
+});

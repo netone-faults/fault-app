@@ -693,6 +693,61 @@ window.FA = (function () {
     };
   }
 
+  // ================= حضور الفني: أونلاين / أوفلاين =================
+  // «أونلاين» يعني صفحته مفتوحة دلوقتي والإشعار هيوصله. ولو صفحته مفتوحة بس
+  // الإشعارات مقفولة على موبايله، بنقولها صريحة بدل ما نعرضه أونلاين وهو مش هيرن.
+  function presenceInfo(p) {
+    const state = (p && p.state) || 'offline';
+    const devices = Number((p && p.pushDevices) || 0);
+    if (state === 'online') {
+      return {
+        cls: 'is-online', label: 'أونلاين',
+        hint: 'صفحته مفتوحة دلوقتي، والإشعار هيوصله على موبايله.',
+      };
+    }
+    if (state === 'no_push') {
+      return {
+        cls: 'is-warn', label: 'أونلاين · بدون إشعارات',
+        hint: 'صفحته مفتوحة، بس الإشعارات مقفولة على موبايله — مش هيرن.',
+      };
+    }
+    const seenAt = p && p.lastSeenAt;
+    const pushLine = devices > 0 ? 'والإشعارات متسجلة على موبايله' : 'ومفيش إشعارات على موبايله';
+    // «قفل صفحته دلوقتي» أوضح من «آخر ظهور دلوقتي» لما يكون لسه قافلها.
+    const head = !seenAt ? 'لسه مفتحش صفحته'
+      : (Number(p.secondsAgo) <= 120 ? 'قفل صفحته دلوقتي' : `صفحته مقفولة، آخر ظهور ${timeAgo(seenAt)}`);
+    return { cls: 'is-offline', label: 'أوفلاين', hint: `${head}، ${pushLine}.` };
+  }
+
+  function presenceHint(p) {
+    return presenceInfo(p).hint;
+  }
+
+  // نقطة ملوّنة + الكلمة. الـid بيربط الشارة بالفني عشان تتحدّث في مكانها
+  // من غير ما الصفحة كلها تترسم تاني.
+  function presenceBadge(p, id) {
+    const info = presenceInfo(p);
+    const attr = id === undefined || id === null ? '' : ` data-presence="${esc(id)}"`;
+    return `<span class="fa-presence ${info.cls}"${attr} title="${esc(info.hint)}">`
+      + '<span class="fa-presence-dot" aria-hidden="true"></span>'
+      + `<span class="fa-presence-word">${esc(info.label)}</span></span>`;
+  }
+
+  // تحديث الشارة والجملة اللي تحتها في مكانهم (القايمة أو كارت الفني).
+  function paintPresence(id, p) {
+    if (id === undefined || id === null) return;
+    const info = presenceInfo(p);
+    document.querySelectorAll(`[data-presence="${id}"]`).forEach((el) => {
+      el.className = `fa-presence ${info.cls}`;
+      el.title = info.hint;
+      const word = el.querySelector('.fa-presence-word');
+      if (word) word.textContent = info.label;
+    });
+    document.querySelectorAll(`[data-presence-hint="${id}"]`).forEach((el) => {
+      el.textContent = info.hint;
+    });
+  }
+
   return {
     PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER,
     esc, fmtTime, timeAgo, api, toast,
@@ -701,5 +756,6 @@ window.FA = (function () {
     syncPush, pushTest, pushServerStatus, endpointTail, installAvailable, promptInstall,
     subscribeTicketPush, ticketPushStatus, ticketPushTest,
     chip, timeline, waLink, chatThread, liveMessages, wireChatActions, makeReplier, applyReactions,
+    presenceInfo, presenceHint, presenceBadge, paintPresence,
   };
 })();

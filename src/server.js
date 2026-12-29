@@ -54,8 +54,10 @@ function createApp() {
   app.use((req, res, next) => { ensureReady().then(() => next()).catch(next); });
 
   // بعد أي طلب بيغيّر حاجة (بلاغ، رد، حالة، إشعار تجريبي) ابعت الإشعارات المستنية.
+  // نبضة حضور الفني بتتبعت كل نص دقيقة ومبتعملش إشعارات، فمش محتاجة تشغّل الإرسال.
+  const NO_DISPATCH = /\/presence(\/|$)/;
   app.use((req, res, next) => {
-    if (req.method !== 'GET') {
+    if (req.method !== 'GET' && !NO_DISPATCH.test(req.path)) {
       res.on('finish', () => {
         if (res.statusCode >= 400) return;
         // على Vercel الدالة بتتجمد بعد الرد، فبنستخدم waitUntil عشان الإرسال يكمّل.

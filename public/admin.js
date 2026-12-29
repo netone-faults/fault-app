@@ -1,7 +1,7 @@
 'use strict';
 (function () {
   const FA = window.FA;
-  const { api, esc, fmtTime, timeAgo, PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER, chip, timeline, toast, chatThread, liveMessages } = FA;
+  const { api, esc, fmtTime, timeAgo, PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER, chip, timeline, toast, chatThread, liveMessages, presenceBadge, presenceHint } = FA;
   const $ = (id) => document.getElementById(id);
 
   function meOf() {
@@ -104,9 +104,19 @@
     clearInterval(state.timer);
     state.timer = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
+      // صفحة الفريق مفتوحة: بنحدّث الحضور بس في مكانه، من غير ما القايمة تترسم
+      // تاني (عشان لو بتعدّل بيانات فني مش يتقفل النموذج تحت إيدك).
+      if (!$('tab-team').hidden) { refreshTeamPresence().catch(() => {}); return; }
       if ($('tab-tickets').hidden) return;
       loadTickets(true).catch(() => {});
     }, 15000);
+  }
+
+  // أونلاين / أوفلاين الفريق بس — نقطة وكلمة بتتغيّروا في مكانهم.
+  async function refreshTeamPresence() {
+    const data = await api('/api/admin/presence');
+    const map = (data && data.presence) || {};
+    Object.keys(map).forEach((id) => FA.paintPresence(id, map[id]));
   }
 
   // ---------------- البلاغات ----------------
@@ -247,6 +257,11 @@
         }
         if (FA.applyReactions(state.detail.messages, data.reactions)) changed = true;
         if (changed) paintChat();
+        // الفني المسؤول: «أونلاين» و«أوفلاين» بيتغيّروا هنا من غير ريفريش.
+        if (data.techPresence && state.detail.technician) {
+          state.detail.technician.presence = data.techPresence;
+          FA.paintPresence(state.detail.technician.id, data.techPresence);
+        }
       },
       onCatchup: (n) => {
         if (!state.detail || state.detail.id !== ticket.id) return;
@@ -354,7 +369,8 @@
       <div class="fa-card" id="d-tech-card">
         <p class="fa-label">الفني المسؤول</p>
         ${ticket.technician ? `
-          <p class="fa-card-sub">${esc(ticket.technician.name)}${ticket.technician.phone ? ` · <a class="is-ltr" href="${esc(phoneHref(ticket.technician.phone))}">${esc(phoneLabel(ticket.technician.phone))}</a>` : ''}</p>
+          <p class="fa-card-sub">${esc(ticket.technician.name)} ${presenceBadge(ticket.technician.presence, ticket.technician.id)}${ticket.technician.phone ? ` · <a class="is-ltr" href="${esc(phoneHref(ticket.technician.phone))}">${esc(phoneLabel(ticket.technician.phone))}</a>` : ''}</p>
+          <p class="fa-hint" data-presence-hint="${ticket.technician.id}">${esc(presenceHint(ticket.technician.presence))}</p>
           <div class="fa-row">
             <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="d-ring">رن للفني</button>
             ${ticket.technician.phone ? `<a class="fa-btn fa-btn-sm" href="${esc(phoneHref(ticket.technician.phone))}">اتصل بالفني</a>` : ''}
@@ -660,13 +676,14 @@
       <div class="fa-card">
         <div class="fa-card-head">
           <div>
-            <p class="fa-card-title">${esc(t.name)}</p>
+            <p class="fa-card-title">${esc(t.name)} ${presenceBadge(t.presence, t.id)}</p>
             <p class="fa-card-sub is-ltr">${esc(t.username)} · ${esc(t.phone || '')}</p>
           </div>
           <button type="button" class="fa-switch" data-active="${t.id}" aria-pressed="${t.active}" title="مفعّل؟">
             <span class="fa-switch-knob"></span>
           </button>
         </div>
+        <p class="fa-hint" data-presence-hint="${t.id}">${esc(presenceHint(t.presence))}</p>
         <p class="fa-hint">شغال على ${esc(t.open_tickets)} بلاغ مفتوح</p>
         <div class="fa-row">
           <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" data-enter="${t.id}">دخول كفني</button>

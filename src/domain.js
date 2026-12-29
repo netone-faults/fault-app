@@ -1,6 +1,7 @@
 'use strict';
 // منطق البلاغات المشترك بين الـ API وواتساب.
 const db = require('./db');
+const presence = require('./presence');
 
 const PROBLEM_LABEL = {
   outage: 'انقطاع كامل',
@@ -466,6 +467,9 @@ async function ticketWithDetails(id) {
   const tech = ticket.technician_id
     ? await db.one('select id, name, phone from technicians where id = $1', [ticket.technician_id])
     : null;
+  // أونلاين / أوفلاين الفني المسؤول بتيجي مع تفاصيل البلاغ، فكارت «الفني المسؤول»
+  // بيعرضها من غير طلب تاني.
+  if (tech) tech.presence = await presence.forTechnician(tech.id);
   return { ticket, events, technician: tech };
 }
 
@@ -486,7 +490,10 @@ function serializeTicket(ticket, events = [], technician = null, messages = []) 
     updatedAt: ticket.updated_at,
     dispatchedAt: ticket.dispatched_at,
     closedAt: ticket.closed_at,
-    technician: technician ? { id: Number(technician.id), name: technician.name, phone: technician.phone } : null,
+    technician: technician ? {
+      id: Number(technician.id), name: technician.name, phone: technician.phone,
+      presence: technician.presence || null,
+    } : null,
     messages: messages.map(serializeMessage),
     events: events.map((e) => ({
       id: Number(e.id),

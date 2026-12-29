@@ -4,6 +4,7 @@ const db = require('./db');
 const domain = require('./domain');
 const auth = require('./auth');
 const push = require('./push');
+const presence = require('./presence');
 const wa = require('./whatsapp');
 
 const router = express.Router();
@@ -571,7 +572,9 @@ router.get('/admin/tickets/:id/messages', wrap(async (req, res) => {
   // حركة الإدارة بتتبعت مع الاستطلاع كمان، عشان لو أدمن تاني اشتغل على البلاغ
   // وهي مفتوحة عندك، تشوفها من غير ما تعمل تحديث.
   const activity = domain.serializeActivity(await domain.listActivity({ ticketId: ticket.id }));
-  res.json({ messages: messages.map(domain.serializeMessage), reactions, activity });
+  // وحضور الفني المسؤول كمان: البلاغ مفتوح عندك والفني يقفل صفحته → «أوفلاين» على طول.
+  const techPresence = ticket.technician_id ? await presence.forTechnician(ticket.technician_id) : null;
+  res.json({ messages: messages.map(domain.serializeMessage), reactions, activity, techPresence });
 }));
 
 router.post('/admin/tickets/:id/messages/:messageId/react', wrap(async (req, res) => {
@@ -594,7 +597,19 @@ router.get('/admin/technicians', wrap(async (req, res) => {
             (select count(*)::int from tickets k where k.technician_id = t.id and k.status <> 'fixed') as open_tickets
        from technicians t order by t.active desc, t.name asc`
   );
-  res.json({ technicians: rows });
+  // أونلاين / أوفلاين لكل فني في نفس الرد، عشان تبان جنب اسمه في صفحة الفريق.
+  const live = await presence.forTechnicians(rows.map((r) => Number(r.id)));
+  res.json({ technicians: rows.map((r) => ({ ...r, presence: live.get(Number(r.id)) })) });
+}));
+
+// حضور الفريق بس (بدون بيانات الفنيين) — الصفحة بتسأله كل شوية وهي مفتوحة
+// عشان النقطة الخضرا تتغيّر من غير ما القايمة كلها تترسم من جديد.
+router.get('/admin/presence', wrap(async (req, res) => {
+  const rows = await db.many('select id from technicians where active = true');
+  const live = await presence.forTechnicians(rows.map((r) => Number(r.id)));
+  const out = {};
+  for (const [id, p] of live) out[id] = p;
+  res.json({ presence: out, windowSeconds: presence.WINDOW_SECONDS });
 }));
 
 router.post('/admin/technicians', wrap(async (req, res) => {
@@ -811,6 +826,22 @@ router.patch('/admin/settings', wrap(async (req, res) => {
 
 // ================= الفنيين =================
 router.use('/tech', auth.requireRole('tech'));
+
+// ================= حضور الفني (أونلاين / أوفلاين) =================
+// صفحة الفني بتبعت نبضة وهي مفتوحة. الإدارة بتشوف «أونلاين» طول ما آخر نبضة
+// لسه جديدة، و«أوفلاين» أول ما الصفحة تقفل.
+router.post('/tech/presence', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const me = await presence.touch(user.id, { userAgent: req.headers['user-agent'] });
+  res.json({ ok: true, presence: me });
+}));
+
+// الصفحة اتقفلت (أو الفني خرج): بنعلّمه أوفلاين على طول بدل ما نستنى النبضة تقدم.
+router.post('/tech/presence/away', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  await presence.away(user.id);
+  res.json({ ok: true });
+}));
 
 router.get('/tech/tickets', wrap(async (req, res) => {
   const user = await auth.currentUser(req);
