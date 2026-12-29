@@ -36,7 +36,7 @@
   --st-fixed-bg: #ddf3e3; --st-fixed-fg: #14612f; --st-fixed-bar: #1f8a4c;
   /* حضور الفني: أخضر أونلاين، رمادي أوفلاين، أصفر لما صفحته مفتوحة والإشعارات مقفولة */
   --pr-online-bg: #ddf3e3; --pr-online-fg: #14612f; --pr-online-dot: #1f8a4c;
-  --pr-offline-bg: #eceeed; --pr-offline-fg: #56645f; --pr-offline-dot: #8a9a94;
+  --pr-offline-bg: #fbe6e4; --pr-offline-fg: #8f2318; --pr-offline-dot: #c0392b;
   --pr-warn-bg: #fdf1d6; --pr-warn-fg: #7a4f00; --pr-warn-dot: #d99b1e;
   --banner-grad: linear-gradient(135deg, #b3261e 0%, #8d1a14 100%);
   --shadow-alarm: 0 14px 28px -16px rgba(179, 38, 30, .9);

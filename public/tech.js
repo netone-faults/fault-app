@@ -360,8 +360,12 @@
     try { navigator.sendBeacon && navigator.sendBeacon('/api/tech/presence/away'); } catch (e) { /* ignore */ }
   }
 
-  window.addEventListener('pagehide', presenceAway);
+  // الصفحة لما تروح للخلفية (أو المستخدم يلف على تاب تاني) مش معناها إنه خرج،
+  // فمش بنعلّمه أوفلاين. الخروج الحقيقي هو «خروج» أو إن النبضات تقف أكتر من ٤ دقايق.
   window.addEventListener('pageshow', () => { presenceStart(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') presencePing();
+  });
 
   async function enterApp() {
     $('login-view').hidden = true;
