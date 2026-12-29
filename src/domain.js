@@ -80,6 +80,26 @@ async function saveSettings(patch) {
   return next;
 }
 
+// شعار الشغل: متخزّن في صف لوحده في settings عشان قراءة الإعدادات متشيلوش كل مرة.
+async function getLogo() {
+  const row = await db.one('select value from settings where key = $1', ['logo']);
+  const data = row && row.value ? row.value.data : null;
+  return typeof data === 'string' && data ? data : null;
+}
+
+async function saveLogo(dataUrl) {
+  if (!dataUrl) {
+    await db.q('delete from settings where key = $1', ['logo']);
+    return null;
+  }
+  await db.q(
+    `insert into settings (key, value) values ('logo', $1::jsonb)
+     on conflict (key) do update set value = excluded.value, updated_at = now()`,
+    [JSON.stringify({ data: dataUrl })]
+  );
+  return dataUrl;
+}
+
 async function ensureCustomer(client, phone, name) {
   const intl = normalizePhone(phone);
   if (!intl) return null;
@@ -480,7 +500,7 @@ async function listTickets({ status = null, technicianId = null, limit = 100 } =
 module.exports = {
   PROBLEM_LABEL, STATUS_LABEL, STATUS_ORDER, DEFAULT_SETTINGS,
   normalizePhone, isValidEgyptPhone, formatTime,
-  getSettings, saveSettings, ensureCustomer,
+  getSettings, saveSettings, getLogo, saveLogo, ensureCustomer,
   createTicket, addEvent, addAttachment, addNotification,
   getTicketByNumber, getTicketById, ticketWithDetails,
   addMessage, listMessages, markMessagesRead, serializeMessage,

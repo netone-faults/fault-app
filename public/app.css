@@ -19,6 +19,30 @@
   --shadow-1: 0 1px 2px rgba(12, 39, 35, .06);
   --shadow-2: 0 10px 28px -16px rgba(12, 39, 35, .45);
   --font: "SF Arabic", "Geeza Pro", "Segoe UI", "Noto Naskh Arabic", Tahoma, system-ui, sans-serif;
+
+  /* ألوان الثيم — بتتغيّر كلها مع [data-theme] تحت */
+  --bg-grad:
+    radial-gradient(120% 60% at 100% 0%, #dcece5 0%, rgba(220, 236, 229, 0) 60%),
+    linear-gradient(180deg, #e9f2ee 0%, #f3f8f5 260px, #f3f8f5 100%);
+  --shadow-brand: 0 12px 24px -18px rgba(12, 39, 35, .9);
+  --shadow-brand-2: 0 10px 20px -12px rgba(15, 61, 52, .9);
+  --shadow-toast: 0 14px 30px -14px rgba(12, 39, 35, .9);
+  --card-tint: linear-gradient(180deg, #fff 0%, #f7fbf9 100%);
+  --input-line: #d7e3de;
+  --chip-working-bg: #dcefe8;
+  --chip-working-fg: #14584a;
+  --banner-grad: linear-gradient(135deg, #b3261e 0%, #8d1a14 100%);
+  --shadow-alarm: 0 14px 28px -16px rgba(179, 38, 30, .9);
+  --bubble-out-bg: linear-gradient(180deg, #e2f2ea 0%, #d8ece2 100%);
+  --bubble-out-line: #bfdccd;
+  --brand-wash: rgba(15, 61, 52, .06);
+  --react-bg: #e7f4ee;
+  --react-line: #bfe0d0;
+  --react-fg: #16704a;
+  --success-bg: linear-gradient(180deg, #fff 0%, #f2faf6 100%);
+  --success-line: #cbe6da;
+  --swatch-green: linear-gradient(135deg, #0f3d34 0%, #17624f 100%);
+  --swatch-red: linear-gradient(135deg, #7d1712 0%, #a8241a 100%);
 }
 
 * { -webkit-tap-highlight-color: transparent; }
@@ -251,9 +275,7 @@ textarea.fa-input { min-height: 88px; padding: 12px 14px; line-height: 24px; res
 
 /* ================= الثيم ================= */
 body {
-  background:
-    radial-gradient(120% 60% at 100% 0%, #dcece5 0%, rgba(220, 236, 229, 0) 60%),
-    linear-gradient(180deg, #e9f2ee 0%, #f3f8f5 260px, #f3f8f5 100%);
+  background: var(--bg-grad);
   background-attachment: fixed;
 }
 
@@ -262,7 +284,7 @@ body {
   background: linear-gradient(135deg, var(--brand) 0%, var(--brand-2) 100%);
   border-bottom: 0;
   border-radius: 0 0 20px 20px;
-  box-shadow: 0 12px 24px -18px rgba(12, 39, 35, .9);
+  box-shadow: var(--shadow-brand);
   color: #fff;
 }
 .fa-top-in { padding-top: 16px; }
@@ -286,7 +308,7 @@ body {
 .fa-btn[data-variant="primary"] {
   background: linear-gradient(180deg, var(--brand-2) 0%, var(--brand) 100%);
   border-color: transparent; color: #fff; font-weight: 600;
-  box-shadow: 0 10px 20px -12px rgba(15, 61, 52, .9);
+  box-shadow: var(--shadow-brand-2);
 }
 .fa-btn[data-variant="secondary"] { background: #fff; border-color: var(--ds-hairline); color: var(--brand); }
 .fa-btn[data-variant="ghost"] { background: transparent; box-shadow: none; color: var(--brand-2); }
@@ -303,7 +325,7 @@ body {
 .fa-label { color: var(--ds-ink-2); font-weight: 600; }
 
 /* حقول */
-.fa-input, .fa-select { border-radius: 12px; border-color: #d7e3de; background: #fff; }
+.fa-input, .fa-select { border-radius: 12px; border-color: var(--input-line); background: #fff; }
 .fa-input:focus, .fa-select:focus { border-color: var(--brand-2); box-shadow: 0 0 0 4px var(--brand-soft); }
 .fa-option[aria-pressed="true"] { border-color: var(--brand-2); box-shadow: inset 0 0 0 1px var(--brand-2); background: var(--brand-soft); }
 .fa-option[aria-pressed="true"] .fa-dot { border-color: var(--brand); }
@@ -313,32 +335,32 @@ body {
 .fa-chip { height: 26px; padding: 0 12px; }
 .fa-chip-new { background: #fdf1d6; color: #7a4f00; }
 .fa-chip-dispatched { background: #e2ecfb; color: #2b4a85; }
-.fa-chip-working { background: #dcefe8; color: #14584a; }
+.fa-chip-working { background: var(--chip-working-bg); color: var(--chip-working-fg); }
 .fa-chip-fixed { background: var(--brand); color: #fff; }
 
 /* إحصائيات وفلاتر */
-.fa-stat { background: linear-gradient(180deg, #fff 0%, #f7fbf9 100%); }
+.fa-stat { background: var(--card-tint); }
 .fa-stat-num { color: var(--brand); font-weight: 700; }
 .fa-filter[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: #fff; }
 .fa-statusbtn[aria-pressed="true"] { background: var(--brand-soft); border-color: var(--brand-2); color: var(--brand); }
 
 /* بانر البلاغ الجديد — التنبيه لازم يبان من نظرة */
 .fa-banner {
-  background: linear-gradient(135deg, #b3261e 0%, #8d1a14 100%);
+  background: var(--banner-grad);
   color: #fff; border-radius: 16px;
-  box-shadow: 0 14px 28px -16px rgba(179, 38, 30, .9);
+  box-shadow: var(--shadow-alarm);
 }
 .fa-banner .fa-btn { background: #fff; border-color: #fff; color: var(--alarm); }
 
 /* المحادثة */
 .fa-chat { gap: 10px; }
 .fa-bubble { border-radius: 16px; box-shadow: var(--shadow-1); padding: 10px 12px; }
-.fa-bubble-out { background: linear-gradient(180deg, #e2f2ea 0%, #d8ece2 100%); border-color: #bfdccd; }
+.fa-bubble-out { background: var(--bubble-out-bg); border-color: var(--bubble-out-line); }
 .fa-bubble-in { background: #fff; border-color: var(--ds-hairline); }
 .fa-bubble-meta { color: var(--ds-ink-3); }
-.fa-quote { border-inline-start: 3px solid var(--brand-2); background: rgba(15, 61, 52, .06); color: var(--ds-ink-2); }
+.fa-quote { border-inline-start: 3px solid var(--brand-2); background: var(--brand-wash); color: var(--ds-ink-2); }
 .fa-react, .fa-reply { border-color: var(--ds-hairline); color: var(--ds-ink-2); background: #fff; }
-.fa-react.is-on { background: var(--brand-soft); border-color: var(--brand-2); color: var(--brand); font-weight: 600; }
+.fa-react.is-on { background: var(--react-bg); border-color: var(--react-line); color: var(--react-fg); font-weight: 600; }
 .fa-reply-bar { background: var(--brand-soft); color: var(--brand); }
 
 /* التايم لاين */
@@ -350,9 +372,9 @@ body {
 .fa-login h1 { color: var(--brand); }
 
 /* توهجات وتنبيهات */
-.fa-toast { background: var(--brand); color: #fff; box-shadow: 0 14px 30px -14px rgba(12, 39, 35, .9); }
+.fa-toast { background: var(--brand); color: #fff; box-shadow: var(--shadow-toast); }
 .fa-empty, .fa-chat-empty { background: rgba(255, 255, 255, .6); border-color: var(--ds-hairline); }
-.fa-success { background: linear-gradient(180deg, #fff 0%, #f2faf6 100%); border-color: #cbe6da; }
+.fa-success { background: var(--success-bg); border-color: var(--success-line); }
 .fa-footer { color: var(--ds-ink-3); }
 
 /* أزرار الهيدر (خروج) لازم تبان على الأخضر */
@@ -364,3 +386,75 @@ body {
   box-shadow: none;
 }
 .fa-top .fa-btn[data-variant="ghost"]:active { background: rgba(255, 255, 255, .26); }
+
+
+/* ================= اختيار اللون ================= */
+.fa-swatch {
+  flex: none; width: 22px; height: 22px; border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .14);
+}
+.fa-swatch-green { background: var(--swatch-green); }
+.fa-swatch-red { background: var(--swatch-red); }
+.fa-option[aria-pressed="true"] .fa-swatch { box-shadow: 0 0 0 2px var(--ds-white), 0 0 0 4px var(--ds-ink-3); }
+
+/* ================= الثيم الأحمر ================= */
+/* نفس الشكل بالظبط، بس الهوية حمرا. بيتفعّل من إعدادات الجهاز. */
+html[data-theme="red"] {
+  --ds-page: #fbf2f0;
+  --ds-ink: #2c1411;
+  --ds-ink-2: #6d4a44;
+  --ds-ink-3: #9d807a;
+  --ds-ink-4: #cdb6b1;
+  --ds-hairline: #eedcd8;
+  --ds-raised: #f8e8e4;
+  --ds-mint: #fbdcd6;
+  --brand: #7d1712;
+  --brand-2: #a8241a;
+  --brand-soft: #fbe7e3;
+
+  --bg-grad:
+    radial-gradient(120% 60% at 100% 0%, #f3dcd6 0%, rgba(243, 220, 214, 0) 60%),
+    linear-gradient(180deg, #f8e6e1 0%, #fdf6f4 260px, #fdf6f4 100%);
+  --shadow-brand: 0 12px 24px -18px rgba(90, 16, 11, .85);
+  --shadow-brand-2: 0 10px 20px -12px rgba(125, 23, 18, .85);
+  --shadow-toast: 0 14px 30px -14px rgba(60, 12, 9, .9);
+  --card-tint: linear-gradient(180deg, #fff 0%, #fdf7f5 100%);
+  --input-line: #ecd8d3;
+  --chip-working-bg: #fbe2dc;
+  --chip-working-fg: #8a1a10;
+  --banner-grad: linear-gradient(135deg, #e5382a 0%, #b02016 100%);
+  --shadow-alarm: 0 14px 28px -16px rgba(200, 40, 28, .85);
+  --bubble-out-bg: linear-gradient(180deg, #fbe4df 0%, #f8d9d2 100%);
+  --bubble-out-line: #efc4ba;
+  --brand-wash: rgba(125, 23, 18, .06);
+  --react-bg: #fbe7e3;
+  --react-line: #eeada4;
+  --react-fg: #8a1a10;
+  --success-bg: linear-gradient(180deg, #fff 0%, #fdf5f3 100%);
+  --success-line: #f0cfc8;
+}
+
+/* الهيدر غامق أكتر من البانر، والبانر بياخد حلقة بيضا عشان يفضل باين */
+html[data-theme="red"] .fa-top { background: linear-gradient(135deg, #6a120e 0%, #96201a 100%); }
+html[data-theme="red"] .fa-banner {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), 0 14px 28px -14px rgba(200, 40, 28, .9);
+}
+
+
+/* ================= الشعار في الهيدر ================= */
+.fa-brand { justify-content: flex-start; }
+.fa-brand > div { min-width: 0; }
+.fa-brand-side { margin-inline-start: auto; }
+.fa-logo {
+  flex: none; box-sizing: border-box; width: 46px; height: 46px; padding: 4px;
+  border-radius: 12px; object-fit: contain;
+  background: rgba(255, 255, 255, .16);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22);
+}
+
+/* معاينة الشعار في الإعدادات */
+.fa-logo-preview { display: flex; }
+.fa-logo-preview img {
+  display: block; max-width: 200px; max-height: 96px; padding: 8px;
+  border: 1px solid var(--ds-hairline); border-radius: 12px; background: #fff; object-fit: contain;
+}

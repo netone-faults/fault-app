@@ -7,6 +7,7 @@
 <meta name="theme-color" content="#16161a">
 <link rel="manifest" href="/admin.webmanifest">
 <link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
 <link rel="icon" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -156,6 +157,34 @@
 
     <!-- الإعدادات -->
     <section id="tab-settings" hidden>
+
+      <!-- الشكل: اختيار لون التطبيق (بيتحفظ على الجهاز ده) -->
+      <div class="fa-section" data-theme-picker hidden>
+        <h2>الشكل</h2>
+        <p class="lead">اختار لون التطبيق. الاختيار بيتحفظ على الجهاز ده وبس، وبيتطبق على كل الصفحات.</p>
+        <div class="fa-options" data-theme-options role="group" aria-label="لون التطبيق"></div>
+      </div>
+
+      <!-- الشعار: بيترفع من هنا وبيبان فوق في كل الصفحات -->
+      <div class="fa-section" data-logo-picker hidden>
+        <h2>الشعار</h2>
+        <p class="lead">ارفع شعار الشغل، وهيظهر فوق في كل الصفحات: العميل والفني والإدارة.</p>
+        <div class="fa-card">
+          <div class="fa-logo-preview" data-logo-preview hidden>
+            <img data-logo-img alt="شعار الشغل">
+          </div>
+          <p class="fa-hint" data-logo-state>بنجهّز…</p>
+          <div class="fa-row">
+            <label class="fa-btn fa-btn-sm fa-file-label">
+              <span>اختار شعار</span>
+              <input type="file" accept="image/*" class="fa-file-input" data-logo-file>
+            </label>
+            <button class="fa-btn fa-btn-sm" data-variant="ghost" data-logo-remove hidden>شيل الشعار</button>
+          </div>
+          <p class="fa-error" data-logo-error hidden></p>
+        </div>
+      </div>
+
       <div class="fa-section">
         <h2>تنبيهات الموبايل</h2>
         <p class="lead">عشان الموبايل يرن وانت مش فاتح الصفحة، أو الشاشة مقفولة.</p>

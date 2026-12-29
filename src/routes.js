@@ -77,6 +77,14 @@ router.post('/auth/back-to-admin', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ================= هوية الشغل (الشعار) =================
+// من غير تسجيل دخول: الهيدر في كل الصفحات (عميل، فني، إدارة) بيقرا الشعار من هنا.
+router.get('/public/biz', wrap(async (req, res) => {
+  const [settings, logo] = await Promise.all([domain.getSettings(), domain.getLogo()]);
+  res.set('Cache-Control', 'no-store');
+  res.json({ business_name: settings.business_name || '', logo: logo || null });
+}));
+
 // ================= العملاء (من غير حساب) =================
 router.post('/public/tickets', wrap(async (req, res) => {
   const ip = clientIp(req);
@@ -556,6 +564,19 @@ router.patch('/admin/settings', wrap(async (req, res) => {
   if (typeof body.alert_enabled === 'boolean') patch.alert_enabled = body.alert_enabled;
   if (typeof body.notify_whatsapp_on_new === 'boolean') patch.notify_whatsapp_on_new = body.notify_whatsapp_on_new;
   if (typeof body.auto_reply === 'string') patch.auto_reply = body.auto_reply.trim().slice(0, 500);
+  // الشعار بيتحفظ في صف مستقل (مش جوه إعدادات التطبيق) عشان ميتقراش مع كل طلب.
+  let logoChanged = false;
+  let logo = null;
+  if (body.logo === null) {
+    logo = await domain.saveLogo(null);
+    logoChanged = true;
+  } else if (typeof body.logo === 'string') {
+    const wanted = body.logo.trim();
+    if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(wanted)) return bad(res, 'bad_logo');
+    if (wanted.length > 400 * 1024) return bad(res, 'logo_too_big');
+    logo = await domain.saveLogo(wanted);
+    logoChanged = true;
+  }
   if (body.sounds && typeof body.sounds === 'object') {
     const allowed = { owner: ['alarm', 'siren', 'beeps'], tech: ['alarm', 'siren', 'beeps', 'tech', 'ping', 'pulse'], closed: ['chime', 'ding', 'soft'] };
     patch.sounds = {};
@@ -563,7 +584,8 @@ router.patch('/admin/settings', wrap(async (req, res) => {
       if (allowed[key].includes(body.sounds[key])) patch.sounds[key] = body.sounds[key];
     }
   }
-  res.json({ settings: await domain.saveSettings(patch) });
+  const saved = await domain.saveSettings(patch);
+  res.json({ settings: logoChanged ? { ...saved, logo } : saved });
 }));
 
 // ================= الفنيين =================
