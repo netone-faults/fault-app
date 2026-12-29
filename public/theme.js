@@ -45,6 +45,13 @@
     }
   }
 
+  // الاختيار ممكن يكون في أكتر من مكان في نفس الصفحة (فوق في الهيدر وفي الإعدادات)،
+  // فلازم يتزامنوا كلهم مع بعض.
+  function syncAll() {
+    var boxes = document.querySelectorAll('[data-theme-options], [data-theme-mini]');
+    for (var i = 0; i < boxes.length; i += 1) sync(boxes[i]);
+  }
+
   function option(name) {
     var btn = document.createElement('button');
     btn.type = 'button';
@@ -70,9 +77,35 @@
     btn.appendChild(text);
     btn.addEventListener('click', function () {
       save(apply(name));
-      sync(btn.parentNode);
+      syncAll();
     });
     return btn;
+  }
+
+  // فوق في الهيدر: دايرة صغيرة لكل لون، دوسة واحدة وبس.
+  function miniOption(name) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'fa-swatchbtn fa-swatchbtn-' + name;
+    btn.setAttribute('data-theme-choice', name);
+    btn.setAttribute('aria-pressed', 'false');
+    btn.setAttribute('aria-label', THEMES[name].label);
+    btn.title = THEMES[name].label;
+    btn.addEventListener('click', function () {
+      save(apply(name));
+      syncAll();
+    });
+    return btn;
+  }
+
+  function renderMinis() {
+    var boxes = document.querySelectorAll('[data-theme-mini]');
+    for (var i = 0; i < boxes.length; i += 1) {
+      var box = boxes[i];
+      if (box.getAttribute('data-ready')) continue;
+      box.setAttribute('data-ready', '1');
+      for (var j = 0; j < ORDER.length; j += 1) box.appendChild(miniOption(ORDER[j]));
+    }
   }
 
   function renderPickers() {
@@ -264,6 +297,8 @@
 
   function start() {
     renderPickers();
+    renderMinis();
+    syncAll();
     loadBranding();
   }
 
@@ -279,6 +314,8 @@
     set: function (name) {
       save(apply(name));
       renderPickers();
+      renderMinis();
+      syncAll();
     },
   };
 })();

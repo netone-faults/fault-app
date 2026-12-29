@@ -96,6 +96,7 @@
       }
     });
     await Promise.all([loadSettings(), loadTickets(), loadTeam(), loadInbox(true)]);
+    refreshPresence().catch(() => {});
     startPolling();
     openFromUrl();
   }
@@ -104,20 +105,61 @@
     clearInterval(state.timer);
     state.timer = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      // صفحة الفريق مفتوحة: بنحدّث الحضور بس في مكانه، من غير ما القايمة تترسم
-      // تاني (عشان لو بتعدّل بيانات فني مش يتقفل النموذج تحت إيدك).
-      if (!$('tab-team').hidden) { refreshTeamPresence().catch(() => {}); return; }
+      // الحضور (وعدد الأونلاين فوق) بيتحدّث دايمًا، مهما كانت التابة المفتوحة.
+      refreshPresence().catch(() => {});
+      // صفحة الفريق مفتوحة: الحضور بس اللي بيتغيّر في مكانه، من غير ما القايمة
+      // تترسم تاني (عشان لو بتعدّل بيانات فني مش يتقفل النموذج تحت إيدك).
+      if (!$('tab-team').hidden) return;
       if ($('tab-tickets').hidden) return;
       loadTickets(true).catch(() => {});
     }, 15000);
   }
 
-  // أونلاين / أوفلاين الفريق بس — نقطة وكلمة بتتغيّروا في مكانهم.
-  async function refreshTeamPresence() {
+  // رجوع للتاب بعد ما كان في الخلفية: نحدّث الحضور على طول بدل ما نستنى الدورة الجاية.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.user) refreshPresence().catch(() => {});
+  });
+
+  // أونلاين / أوفلاين الفريق + شريحة العدد اللي فوق: طلب واحد للاتنين عشان
+  // الرقم والشارات ما يختلفوش أبدًا.
+  async function refreshPresence() {
     const data = await api('/api/admin/presence');
     const map = (data && data.presence) || {};
     Object.keys(map).forEach((id) => FA.paintPresence(id, map[id]));
+    paintOnlineChip(map);
   }
+
+  function onlineTitle(online, noPush) {
+    let text = online === 0 ? 'مفيش فني أونلاين دلوقتي'
+      : online === 1 ? 'فني واحد أونلاين دلوقتي'
+      : online === 2 ? 'فنيين اتنين أونلاين دلوقتي'
+      : online <= 10 ? `${online} فنيين أونلاين دلوقتي`
+      : `${online} فني أونلاين دلوقتي`;
+    if (noPush === 1) text += '. وفيه فني صفحته مفتوحة بس الإشعارات مقفولة على موبايله، مش هيرن';
+    else if (noPush > 1) text += `. وفيه ${noPush} فنيين صفحتهم مفتوحة بس الإشعارات مقفولة على موبايلهم، مش هيرن`;
+    return `${text}. اضغط تشوف الفريق.`;
+  }
+
+  // الشريحة الزرقا فوق: كام فني أونلاين دلوقتي (صفحته مفتوحة والإشعار هيوصله).
+  function paintOnlineChip(map) {
+    const chip = $('online-chip');
+    if (!chip) return;
+    const rows = Object.keys(map || {}).map((id) => map[id]).filter(Boolean);
+    const online = rows.filter((p) => p.state === 'online').length;
+    const noPush = rows.filter((p) => p.state === 'no_push').length;
+    $('online-num').textContent = String(online);
+    chip.setAttribute('data-empty', online ? '0' : '1');
+    const warn = $('online-warn');
+    if (warn) warn.hidden = !noPush;
+    const title = onlineTitle(online, noPush);
+    chip.title = title;
+    chip.setAttribute('aria-label', title);
+  }
+
+  $('online-chip').addEventListener('click', () => {
+    showTab('team');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
 
   // ---------------- البلاغات ----------------
   const FILTERS = [['all', 'الكل'], ['new', 'جديد'], ['dispatched', 'تم الإرسال للفني'], ['working', 'جاري العمل'], ['fixed', 'تم الإصلاح']];
@@ -663,6 +705,11 @@
   async function loadTeam() {
     const data = await api('/api/admin/technicians');
     state.technicians = data.technicians;
+    // نفس شريحة العدد فوق بتتحدّث من هنا كمان: الفنيين المفعّلين بس (زي
+    // /admin/presence بالظبط)، عشان الرقم ما يختلفش عن الشارات.
+    const map = {};
+    (data.technicians || []).forEach((t) => { if (t.active) map[t.id] = t.presence; });
+    paintOnlineChip(map);
     renderTeam();
   }
 

@@ -52,6 +52,19 @@
           <button class="fa-btn fa-btn-sm" data-variant="ghost" id="logout">خروج</button>
         </div>
       </div>
+      <!-- فوق: عدد الفنيين الأونلاين دلوقتي (بالأزرق) واختيار اللون -->
+      <div class="fa-top-tools">
+        <button type="button" class="fa-online-chip" id="online-chip" data-empty="1" title="الفنيين اللي صفحتهم مفتوحة دلوقتي">
+          <span class="fa-online-dot" aria-hidden="true"></span>
+          <span class="fa-online-num" id="online-num">0</span>
+          <span>أونلاين</span>
+          <span class="fa-online-warn" id="online-warn" hidden></span>
+        </button>
+        <div class="fa-theme-mini">
+          <span class="fa-toggle-label">اللون</span>
+          <div class="fa-theme-dots" data-theme-mini role="group" aria-label="لون التطبيق"></div>
+        </div>
+      </div>
       <nav class="fa-nav" aria-label="أقسام اللوحة">
         <button data-tab="tickets" aria-current="page">البلاغات</button>
         <button data-tab="inbox">رسايل تانية <span class="fa-chip fa-chip-new" id="inbox-badge" hidden>0</span></button>
