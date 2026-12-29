@@ -574,3 +574,106 @@ test('العميل مش بيرد على بلاغ مقفول', async () => {
   const res = await call(`/api/public/tickets/${number}/messages`, { method: 'POST', body: { body: 'لسه واقف' } });
   assert.equal(res.status, 409);
 });
+
+test('الفني بيرد على العميل من البلاغ، والرد بيوصل لخيط العميل', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل رد الفني', phone: '01099887788', line: '704', problem: 'slow' },
+  });
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === created.body.number);
+  await call(`/api/admin/tickets/${ticket.id}/assign`, { method: 'POST', cookie: adminCookie, body: { technicianId: techIds.mahmoud } });
+
+  const sent = await call(`/api/tech/tickets/${ticket.id}/messages`, {
+    method: 'POST', cookie: techCookies.mahmoud, body: { body: 'الفني جاي لك النهاردة' },
+  });
+  assert.equal(sent.status, 201);
+  const last = sent.body.messages.slice(-1)[0];
+  assert.equal(last.direction, 'out');
+  assert.equal(last.authorType, 'technician');
+
+  const cust = await call(`/api/public/tickets/${created.body.number}`);
+  assert.ok(cust.body.ticket.messages.some((m) => m.body === 'الفني جاي لك النهاردة'), 'العميل لازم يشوف رد الفني');
+
+  // فني تاني مالوش دعوة
+  const other = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل تالت', phone: '01099887799', line: '705', problem: 'outage' },
+  });
+  const list2 = await call('/api/admin/tickets', { cookie: adminCookie });
+  const otherTicket = list2.body.tickets.find((t) => t.number === other.body.number);
+  await call(`/api/admin/tickets/${otherTicket.id}/assign`, { method: 'POST', cookie: adminCookie, body: { technicianId: techIds.samy } });
+  const forbidden = await call(`/api/tech/tickets/${otherTicket.id}/messages`, {
+    method: 'POST', cookie: techCookies.mahmoud, body: { body: 'مش بلاغي' },
+  });
+  assert.equal(forbidden.status, 403);
+});
+
+// ============ التحديث الحيّ (من غير refresh) ============
+test('الاستعلام الحيّ بيرجّع الرسايل الجديدة بس', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل لايف', phone: '01099887744', line: '700', problem: 'outage' },
+  });
+  const number = created.body.number;
+  const full = await call(`/api/public/tickets/${number}`);
+  const firstId = full.body.ticket.messages[0].id;
+
+  await call(`/api/public/tickets/${number}/messages`, { method: 'POST', body: { body: 'رسالة أولى' } });
+  const since = await call(`/api/public/tickets/${number}/messages?after=${firstId}`);
+  assert.equal(since.status, 200);
+  assert.equal(since.body.messages.length, 1);
+  assert.equal(since.body.messages[0].body, 'رسالة أولى');
+
+  // من غير after، بيرجّع الخيط كله
+  const all = await call(`/api/public/tickets/${number}/messages`);
+  assert.equal(all.body.messages.length, 2);
+});
+
+test('الإدارة بتسأل عن الجديد في بلاغ واحد بس', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل إدارة لايف', phone: '01099887755', line: '701', problem: 'slow' },
+  });
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === created.body.number);
+  const before = await call(`/api/admin/tickets/${ticket.id}/messages`, { cookie: adminCookie });
+  const lastId = before.body.messages.slice(-1)[0].id;
+
+  await call(`/api/public/tickets/${created.body.number}/messages`, { method: 'POST', body: { body: 'النت لسه بطيء' } });
+  const after = await call(`/api/admin/tickets/${ticket.id}/messages?after=${lastId}`, { cookie: adminCookie });
+  assert.equal(after.status, 200);
+  assert.equal(after.body.messages.length, 1);
+  assert.equal(after.body.messages[0].direction, 'in');
+  assert.equal(after.body.messages[0].readByBusiness, false, 'لسه متقرتش وقت الرد');
+});
+
+test('الفني بيشوف محادثة بلاغه هو بس، وقايمته فيها عدد رسايل العميل', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل الفني', phone: '01099887766', line: '702', problem: 'router' },
+  });
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === created.body.number);
+  await call(`/api/admin/tickets/${ticket.id}/assign`, { method: 'POST', cookie: adminCookie, body: { technicianId: techIds.mahmoud } });
+  await call(`/api/public/tickets/${created.body.number}/messages`, { method: 'POST', body: { body: 'الراوتر بيفصل' } });
+
+  // القايمة الأول: رسالة العميل لسه متقرتش
+  const myList = await call('/api/tech/tickets', { cookie: techCookies.mahmoud });
+  const row = myList.body.tickets.find((t) => t.number === created.body.number);
+  assert.ok(row, 'البلاغ لازم يظهر للفني');
+  assert.equal(row.unreadMessages, 1, 'عدد رسايل العميل اللي لسه متقرتش');
+
+  // بعد ما الفني يفتح المحادثة، الرسالة بتتعلّم مقروءة
+  const mine = await call(`/api/tech/tickets/${ticket.id}/messages`, { cookie: techCookies.mahmoud });
+  assert.equal(mine.status, 200);
+  assert.ok(mine.body.messages.some((m) => m.body === 'الراوتر بيفصل'));
+  const afterRead = await call('/api/tech/tickets', { cookie: techCookies.mahmoud });
+  assert.equal(afterRead.body.tickets.find((t) => t.number === created.body.number).unreadMessages, 0);
+
+  // بلاغ تاني متسند لفني تاني: محمود مش بيفتح محادثته
+  const other = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل تاني', phone: '01099887777', line: '703', problem: 'outage' },
+  });
+  const list2 = await call('/api/admin/tickets', { cookie: adminCookie });
+  const otherTicket = list2.body.tickets.find((t) => t.number === other.body.number);
+  await call(`/api/admin/tickets/${otherTicket.id}/assign`, { method: 'POST', cookie: adminCookie, body: { technicianId: techIds.samy } });
+  const forbidden = await call(`/api/tech/tickets/${otherTicket.id}/messages`, { cookie: techCookies.mahmoud });
+  assert.equal(forbidden.status, 403);
+
+});

@@ -517,12 +517,46 @@ window.FA = (function () {
     }).join('');
   }
 
+  // تحديث حيّ من غير refresh: بيسأل عن الرسايل الجديدة بس (مش الخيط كله).
+  // بيقف خالص والتاب مش ظاهر، وبيبطّأ لو مفيش حركة، عشان ميزحمش السيرفر.
+  function liveMessages({ url, after = 0, onNew, activeMs = 8000, idleMs = 60000 }) {
+    let last = Number(after) || 0;
+    let timer = null;
+    let stopped = false;
+    let quiet = 0;
+    const join = () => (url.includes('?') ? '&' : '?');
+    function schedule(ms) { clearTimeout(timer); if (!stopped) timer = setTimeout(tick, ms); }
+    async function tick() {
+      if (stopped) return;
+      if (document.visibilityState === 'hidden') { schedule(idleMs); return; }
+      try {
+        const data = await api(`${url}${join()}after=${last}`);
+        const fresh = (data && data.messages) || [];
+        if (fresh.length) {
+          last = fresh[fresh.length - 1].id;
+          quiet = 0;
+          if (onNew) onNew(fresh);
+        } else { quiet += 1; }
+      } catch (e) { quiet += 1; }
+      schedule(quiet > 3 ? idleMs : activeMs);
+    }
+    function onVisible() {
+      if (!stopped && document.visibilityState === 'visible') { clearTimeout(timer); tick(); }
+    }
+    document.addEventListener('visibilitychange', onVisible);
+    tick();
+    return {
+      setLast(id) { const n = Number(id); if (n > last) last = n; },
+      stop() { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', onVisible); },
+    };
+  }
+
   return {
     PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER,
     esc, fmtTime, timeAgo, api, toast,
     arm, play, stop, createRecorder,
     pushSupported, pushStatus, enablePush, disablePush, registerWorker, isIos, standalone,
     syncPush, pushTest, pushServerStatus, endpointTail, installAvailable, promptInstall,
-    chip, timeline, waLink, chatThread,
+    chip, timeline, waLink, chatThread, liveMessages,
   };
 })();

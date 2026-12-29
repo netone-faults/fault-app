@@ -190,14 +190,14 @@ async function addMessage(ticketId, {
   return r.rows[0] || null;
 }
 
-async function listMessages(ticketId) {
+async function listMessages(ticketId, { after = 0 } = {}) {
   return db.many(
     `select m.*, a.kind as attachment_kind, a.mime as attachment_mime
        from ticket_messages m
        left join attachments a on a.id = m.attachment_id
-      where m.ticket_id = $1
+      where m.ticket_id = $1 and m.id > $2
       order by m.created_at asc, m.id asc`,
-    [ticketId]
+    [ticketId, Number(after) || 0]
   );
 }
 

@@ -161,6 +161,19 @@ router.post('/public/tickets/:number/messages', wrap(async (req, res) => {
 // ================= الإدارة =================
 router.use('/admin', auth.requireRole('admin'));
 
+// العميل بيسأل عن أي رد جديد (من غير ما يرجّع الخيط كله كل مرة).
+router.get('/public/tickets/:number/messages', wrap(async (req, res) => {
+  const ip = clientIp(req);
+  if (limited(`poll:${ip}`, 240, 10 * 60 * 1000)) return res.status(429).json({ error: 'too_many_lookups' });
+  const number = Number(String(req.params.number).replace(/[^0-9]/g, ''));
+  if (!number) return bad(res, 'bad_number');
+  const ticket = await domain.getTicketByNumber(number);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  const messages = await domain.listMessages(ticket.id, { after: afterId(req) });
+  if (messages.length) await domain.markMessagesRead(ticket.id, 'customer');
+  res.json({ messages: messages.map(domain.serializeMessage) });
+}));
+
 router.get('/admin/tickets', wrap(async (req, res) => {
   const tickets = await domain.listTickets({ status: req.query.status || 'all' });
   const statsRows = await db.many('select status, count(*)::int as n from tickets group by status');
@@ -256,6 +269,20 @@ router.post('/admin/tickets/:id/note', wrap(async (req, res) => {
   const data = await domain.ticketWithDetails(req.params.id);
   if (!data) return res.status(404).json({ error: 'not_found' });
   res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+}));
+
+// التحديث الحيّ: بنرجّع الرسايل اللي بعد آخر واحد معروف عند المتصفح بس.
+function afterId(req) {
+  const n = Number(String(req.query.after || '0').replace(/[^0-9]/g, ''));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+router.get('/admin/tickets/:id/messages', wrap(async (req, res) => {
+  const ticket = await domain.getTicketById(req.params.id);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  const messages = await domain.listMessages(ticket.id, { after: afterId(req) });
+  if (messages.length) await domain.markMessagesRead(ticket.id, 'business');
+  res.json({ messages: messages.map(domain.serializeMessage) });
 }));
 
 router.get('/admin/technicians', wrap(async (req, res) => {
@@ -383,7 +410,18 @@ router.use('/tech', auth.requireRole('tech'));
 router.get('/tech/tickets', wrap(async (req, res) => {
   const user = await auth.currentUser(req);
   const tickets = await domain.listTickets({ status: req.query.status || 'all', technicianId: user.id });
-  res.json({ tickets, me: { id: user.id, name: user.name } });
+  // عدد رسايل العملاء اللي لسه متقرتش على كل بلاغ — عشان الفني يرن لما واحدة توصل.
+  const unread = await db.many(
+    `select t.id, count(m.id)::int as unread
+       from tickets t
+       join ticket_messages m on m.ticket_id = t.id
+      where t.technician_id = $1 and m.direction = 'in' and m.read_by_business_at is null
+      group by t.id`,
+    [user.id]
+  );
+  const byId = new Map(unread.map((r) => [Number(r.id), Number(r.unread)]));
+  const withUnread = tickets.map((t) => ({ ...t, unreadMessages: byId.get(Number(t.id)) || 0 }));
+  res.json({ tickets: withUnread, me: { id: user.id, name: user.name } });
 }));
 
 async function techTicket(req, res) {
@@ -393,6 +431,40 @@ async function techTicket(req, res) {
   if (Number(data.ticket.technician_id) !== user.id) { res.status(403).json({ error: 'not_yours' }); return null; }
   return { user, data };
 }
+
+router.get('/tech/tickets/:id/messages', wrap(async (req, res) => {
+  const ctx = await techTicket(req, res);
+  if (!ctx) return;
+  const messages = await domain.listMessages(ctx.data.ticket.id, { after: afterId(req) });
+  if (messages.length) await domain.markMessagesRead(ctx.data.ticket.id, 'business');
+  res.json({ messages: messages.map(domain.serializeMessage) });
+}));
+
+// الفني بيرد على العميل من نفس البلاغ (بتوصل لخيط المحادثة اللي العميل شايفه).
+router.post('/tech/tickets/:id/messages', wrap(async (req, res) => {
+  const ctx = await techTicket(req, res);
+  if (!ctx) return;
+  const body = String(req.body?.body || '').trim().slice(0, 2000);
+  if (!body) return bad(res, 'empty_message');
+  const ticket = ctx.data.ticket;
+
+  const sent = wa.isConfigured()
+    ? await wa.sendText(ticket.phone, body, { ticketId: ticket.id })
+    : null;
+  const channel = sent && sent.ok ? 'whatsapp' : 'app';
+  await domain.addMessage(ticket.id, {
+    direction: 'out', channel, authorType: 'technician',
+    authorName: ctx.user.name, body, waMessageId: sent && sent.id ? sent.id : null,
+  });
+
+  const messages = await domain.listMessages(ticket.id);
+  res.status(201).json({
+    ok: true,
+    delivered: Boolean(sent && sent.ok),
+    whatsapp: wa.isConfigured(),
+    messages: messages.map(domain.serializeMessage),
+  });
+}));
 
 router.get('/tech/tickets/:id', wrap(async (req, res) => {
   const ctx = await techTicket(req, res);

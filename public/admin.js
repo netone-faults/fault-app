@@ -1,14 +1,14 @@
 'use strict';
 (function () {
   const FA = window.FA;
-  const { api, esc, fmtTime, timeAgo, PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER, chip, timeline, toast, chatThread } = FA;
+  const { api, esc, fmtTime, timeAgo, PROBLEM, PROBLEM_ORDER, STATUS, STATUS_ORDER, chip, timeline, toast, chatThread, liveMessages } = FA;
   const $ = (id) => document.getElementById(id);
 
   const state = {
     user: null, tickets: [], stats: null, filter: 'all', technicians: [],
     settings: null, detail: null, inbox: [], thread: null,
     seen: new Set(), seeded: false, ring: localStorage.getItem('fa-ring') !== 'off',
-    alertTicket: null, timer: null,
+    alertTicket: null, timer: null, live: null,
   };
 
   // ---------------- الدخول ----------------
@@ -172,6 +172,7 @@
   $('refresh').addEventListener('click', () => loadTickets().catch(() => toast('التحديث ماجاش. جرب تاني.')));
   $('back-to-list').addEventListener('click', () => {
     FA.stop();
+    stopLive();
     $('tab-ticket').hidden = true;
     $('tab-tickets').hidden = false;
     state.detail = null;
@@ -189,10 +190,37 @@
       $('tab-settings').hidden = true;
       $('tab-ticket').hidden = false;
       renderDetail(data.ticket);
+      startLive(data.ticket);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       toast('مش قادر أفتح البلاغ. جرب تاني.');
     }
+  }
+
+  function stopLive() {
+    if (state.live) { state.live.stop(); state.live = null; }
+  }
+
+  // محادثة البلاغ بتتحدث لوحدها، وأي رسالة جديدة من العميل بترن.
+  function startLive(ticket) {
+    stopLive();
+    const lastOne = (ticket.messages || []).slice(-1)[0];
+    state.live = liveMessages({
+      url: `/api/admin/tickets/${ticket.id}/messages`,
+      after: lastOne ? lastOne.id : 0,
+      onNew: (fresh) => {
+        if (!state.detail || state.detail.id !== ticket.id) return;
+        state.detail.messages = [...(state.detail.messages || []), ...fresh];
+        const box = $('d-chat');
+        if (box) box.innerHTML = chatThread(state.detail.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.' });
+        const inbound = fresh.filter((m) => m.direction === 'in');
+        if (inbound.length) {
+          if (state.ring) FA.play((state.settings && state.settings.sounds.owner) || 'alarm');
+          toast(`رسالة جديدة من ${inbound[0].authorName || 'العميل'}`);
+          loadTickets(true).catch(() => {});
+        }
+      },
+    });
   }
 
   function renderDetail(ticket) {
@@ -278,6 +306,8 @@
         const data = await api(`/api/admin/tickets/${ticket.id}/messages`, { method: 'POST', body: { body } });
         state.detail.messages = data.messages;
         renderDetail(state.detail);
+        // خلّي المؤقّت الحيّ يبدأ من آخر رسالة، عشان ردّي ميرجعش يتكرر في الخيط.
+        if (state.live && data.messages && data.messages.length) state.live.setLast(data.messages[data.messages.length - 1].id);
         toast(data.delivered
           ? 'الرد اتبعت على واتساب.'
           : (data.whatsapp ? 'الرد اتسجل، بس الإرسال على واتساب فشل.' : 'الرد اتسجل. العميل هيشوفه في صفحة متابعة البلاغ.'));
@@ -815,6 +845,7 @@
   // ---------------- تابات ----------------
   const TABS = ['tickets', 'inbox', 'team', 'settings'];
   function showTab(name) {
+    stopLive();
     TABS.forEach((tab) => { $(`tab-${tab}`).hidden = tab !== name; });
     $('tab-ticket').hidden = true;
     $('tab-thread').hidden = true;

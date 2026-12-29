@@ -1,7 +1,9 @@
 'use strict';
 (function () {
-  const { api, esc, fmtTime, PROBLEM, PROBLEM_ORDER, STATUS, chip, timeline, toast, chatThread } = window.FA;
+  const { api, esc, fmtTime, PROBLEM, PROBLEM_ORDER, STATUS, chip, timeline, toast, chatThread, liveMessages } = window.FA;
   const $ = (id) => document.getElementById(id);
+  let live = null;
+  let thread = [];
 
   // ---------- التابات ----------
   function showTab(name) {
@@ -203,6 +205,27 @@
     </div>`;
   }
 
+  // ردود الشغل بتظهر لوحدها من غير ما العميل يعمل refresh.
+  function startLive(number, messages) {
+    if (live) { live.stop(); live = null; }
+    thread = messages.slice();
+    const lastOne = thread.slice(-1)[0];
+    live = liveMessages({
+      url: `/api/public/tickets/${number}/messages`,
+      after: lastOne ? lastOne.id : 0,
+      onNew: (fresh) => {
+        thread = thread.concat(fresh);
+        const box = $('c-chat');
+        if (box) box.innerHTML = chatThread(thread, { empty: 'لسه مفيش رسايل.', perspective: 'customer' });
+        if (fresh.some((m) => m.direction === 'out')) {
+          // العميل بيسمع صوت خفيف + تنبيه لما الشغل يرد عليه، من غير ما يحدّث الصفحة.
+          FA.play('chime');
+          toast('وصلتك رسالة جديدة من الشغل.');
+        }
+      },
+    });
+  }
+
   // العميل بيكتب في المحادثة من صفحة المتابعة.
   function wireChat(number) {
     const btn = $('c-msg-send');
@@ -216,7 +239,9 @@
       hint.textContent = 'بيتبعت…';
       try {
         const data = await api(`/api/public/tickets/${number}/messages`, { method: 'POST', body: { body } });
-        $('c-chat').innerHTML = chatThread(data.messages, { empty: 'لسه مفيش رسايل.', perspective: 'customer' });
+        thread = data.messages.slice();
+        $('c-chat').innerHTML = chatThread(thread, { empty: 'لسه مفيش رسايل.', perspective: 'customer' });
+        if (live) live.setLast(thread.slice(-1)[0] ? thread.slice(-1)[0].id : 0);
         box.value = '';
         hint.textContent = 'وصلت. هيرد عليك في أقرب وقت.';
       } catch (err) {
@@ -242,6 +267,7 @@
       const data = await api(`/api/public/tickets/${raw}`);
       box.innerHTML = ticketCard(data.ticket);
       wireChat(raw);
+      startLive(raw, data.ticket.messages || []);
     } catch (err) {
       if (err.status === 404) {
         errEl.textContent = 'مفيش بلاغ بالرقم ده. اتأكد من الرقم وجرب تاني.';

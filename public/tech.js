@@ -1,8 +1,10 @@
 'use strict';
 (function () {
   const FA = window.FA;
-  const { api, esc, fmtTime, PROBLEM, STATUS, chip, timeline, toast } = FA;
+  const { api, esc, fmtTime, PROBLEM, STATUS, chip, timeline, toast, chatThread, liveMessages } = FA;
   const $ = (id) => document.getElementById(id);
+  let livePoll = null;
+  let unreadTotal = null;
 
   const state = { me: null, tickets: [], filter: 'open', detail: null, ring: localStorage.getItem('fa-ring') !== 'off', seen: new Set(), seeded: false, timer: null, sound: 'alarm', impersonating: false };
   const ring = () => FA.play(state.sound || 'alarm');
@@ -259,10 +261,13 @@
   }
 
   function detectNew(tickets) {
-    if (!state.seeded) { tickets.forEach((t) => state.seen.add(t.number)); state.seeded = true; return; }
+    const totalUnread = tickets.reduce((sum, t) => sum + Number(t.unreadMessages || 0), 0);
+    const moreMessages = unreadTotal !== null && totalUnread > unreadTotal;
+    unreadTotal = totalUnread;
+    if (!state.seeded) { tickets.forEach((t) => state.seen.add(t.number)); state.seeded = true; if (moreMessages && state.ring) ring(); return; }
     const fresh = tickets.filter((t) => !state.seen.has(t.number) && t.status !== 'fixed');
     tickets.forEach((t) => state.seen.add(t.number));
-    if (fresh.length && state.ring) ring();
+    if ((fresh.length || moreMessages) && state.ring) ring();
   }
 
   function renderList() {
@@ -296,9 +301,34 @@
   $('refresh').addEventListener('click', () => loadTickets().catch(() => toast('التحديث ماجاش.')));
   $('back-to-list').addEventListener('click', () => {
     $('tab-ticket').hidden = true;
+    stopLive();
     $('tab-list').hidden = false;
     loadTickets(true).catch(() => {});
   });
+
+  function stopLive() {
+    if (livePoll) { livePoll.stop(); livePoll = null; }
+  }
+
+  // المحادثة بتتحدث لوحدها، وأي رسالة جديدة من العميل بترن عند الفني.
+  function startLive(ticket) {
+    stopLive();
+    const lastOne = (ticket.messages || []).slice(-1)[0];
+    livePoll = liveMessages({
+      url: `/api/tech/tickets/${ticket.id}/messages`,
+      after: lastOne ? lastOne.id : 0,
+      onNew: (fresh) => {
+        if (!state.detail || state.detail.id !== ticket.id) return;
+        state.detail.messages = [...(state.detail.messages || []), ...fresh];
+        const box = $('t-chat');
+        if (box) box.innerHTML = chatThread(state.detail.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.' });
+        if (fresh.some((m) => m.direction === 'in')) {
+          if (state.ring) ring();
+          toast('رسالة جديدة من العميل.');
+        }
+      },
+    });
+  }
 
   async function openTicket(id) {
     try {
@@ -307,6 +337,7 @@
       $('tab-list').hidden = true;
       $('tab-ticket').hidden = false;
       renderDetail(data.ticket);
+      startLive(data.ticket);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (e) { toast('مش قادر أفتح البلاغ.'); }
   }
@@ -354,6 +385,16 @@
       </div>
 
       <div class="fa-card">
+        <p class="fa-label">محادثة البلاغ</p>
+        <div class="fa-chat" id="t-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.' })}</div>
+        <textarea class="fa-input" id="t-msg" rows="2" placeholder="اكتب ردك للعميل…"></textarea>
+        <div class="fa-row">
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="t-msg-send">إرسال للعميل</button>
+          <span class="fa-hint" id="t-msg-hint"></span>
+        </div>
+      </div>
+
+      <div class="fa-card">
         <p class="fa-label">سجل البلاغ</p>
         ${timeline(ticket.events, { audio: true })}
       </div>`;
@@ -369,6 +410,29 @@
           toast(status === 'fixed' ? 'البلاغ اتقفل. العميل هيتبلغ لو الواتساب متظبط.' : 'تمام، الحالة بقت جاري العمل.');
         } catch (e) { toast('مش قادر أغيّر الحالة.'); }
       });
+    });
+
+    async function sendChat() {
+      const box = $('t-msg');
+      const body = box.value.trim();
+      if (!body) { toast('اكتب الرد الأول.'); return; }
+      const btn = $('t-msg-send');
+      btn.disabled = true;
+      try {
+        const data = await api(`/api/tech/tickets/${ticket.id}/messages`, { method: 'POST', body: { body } });
+        state.detail.messages = data.messages;
+        renderDetail(state.detail);
+        // خلّي المؤقّت الحيّ يبدأ من آخر رسالة، عشان ردي ميتكررش.
+        if (livePoll && data.messages && data.messages.length) livePoll.setLast(data.messages[data.messages.length - 1].id);
+        toast(data.delivered
+          ? 'الرد اتبعت على واتساب.'
+          : (data.whatsapp ? 'الرد اتسجل، بس الإرسال على واتساب فشل.' : 'الرد اتسجل. العميل هيشوفه في صفحة متابعة البلاغ.'));
+      } catch (e) { btn.disabled = false; toast('الرد ماحصلش. جرب تاني.'); }
+    }
+
+    $('t-msg-send').addEventListener('click', sendChat);
+    $('t-msg').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) sendChat();
     });
 
     $('d-note-add').addEventListener('click', async () => {
