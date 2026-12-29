@@ -364,8 +364,11 @@ router.get('/admin/tickets/:id', wrap(async (req, res) => {
   await domain.logOpened({
     adminId: user.id, adminName: user.name, ticketId: data.ticket.id, ticketNumber: data.ticket.number,
   });
+  const ticket = domain.serializeTicket(data.ticket, data.events, data.technician, messages);
+  // آخر رنة للفني على البلاغ ده — عشان الإدارة تشوف رد ولا لسه بيرن.
+  ticket.ring = await latestRing(data.ticket.id);
   res.json({
-    ticket: domain.serializeTicket(data.ticket, data.events, data.technician, messages),
+    ticket,
     activity: domain.serializeActivity(await domain.listActivity({ ticketId: data.ticket.id })),
   });
 }));
@@ -448,6 +451,72 @@ router.post('/admin/tickets/:id/assign', wrap(async (req, res) => {
   wa.notifyAssigned(result.ticket, result.technician).catch(() => {});
   const data = await domain.ticketWithDetails(result.ticket.id);
   res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
+}));
+
+// ================= رنة الفني من الإدارة =================
+// الإدارة بتدوس «رن» على بلاغ متبعت لفني، فموبايل الفني يرن زي مكالمة جاية
+// (نفس مسار الإشعارات الموجود: notifications ← web push)، والسطر في ticket_rings
+// بيمسك حالة الرنة عشان التطبيق يعرف يكمّلها لو الفني فتحه بعد كده، وتبطل لما يرد.
+const RING_TTL_SECONDS = 300;
+
+// آخر رنة على البلاغ: مين رن، ورد الفني ولا لسه. بتترجع مع تفاصيل البلاغ للإدارة.
+async function latestRing(ticketId) {
+  const row = await db.one(
+    `select r.id, r.admin_name, r.created_at, r.answered_at, r.dismissed_at, r.expires_at, t.name as technician_name
+       from ticket_rings r
+       left join technicians t on t.id = r.technician_id
+      where r.ticket_id = $1
+      order by r.id desc limit 1`,
+    [ticketId]
+  );
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    adminName: row.admin_name || null,
+    technicianName: row.technician_name || null,
+    at: row.created_at,
+    answeredAt: row.answered_at || null,
+    dismissedAt: row.dismissed_at || null,
+    expired: !row.answered_at && !row.dismissed_at && new Date(row.expires_at).getTime() <= Date.now(),
+  };
+}
+
+router.post('/admin/tickets/:id/ring', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const ticket = await domain.getTicketById(req.params.id);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  const tech = ticket.technician_id
+    ? await db.one('select id, name, phone, active from technicians where id = $1', [ticket.technician_id])
+    : null;
+  if (!tech || !tech.active) return bad(res, 'no_technician');
+
+  const settings = await domain.getSettings();
+  const ring = await db.one(
+    `insert into ticket_rings (ticket_id, technician_id, admin_id, admin_name, expires_at)
+     values ($1, $2, $3, $4, now() + make_interval(secs => $5))
+     returning id, created_at, expires_at`,
+    [ticket.id, tech.id, user.id, user.name, RING_TTL_SECONDS]
+  );
+  // نفس مسار الإشعارات بالظبط: نوع جديد (ticket_ring) بيوصله، والفرونت بيتصرف عليه كرنة.
+  const label = domain.PROBLEM_LABEL[ticket.problem] || '';
+  await db.q(
+    `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound)
+     values ('ticket_ring', $1, 'tech', $2, $3, $4, $5, $6)`,
+    [ticket.id, tech.id, `رنة من ${user.name} · بلاغ ${ticket.number}`,
+      [ticket.name, label].filter(Boolean).join(' · '),
+      `/tech.html?t=${ticket.number}&ring=${ring.id}`, settings.sounds.tech]
+  );
+  // سطر في سجل البلاغ (مش في المحادثة، والعميل مش بيشوفه) عشان يبان مين رن وامتى.
+  await domain.addEvent(ticket.id, {
+    type: 'note', body: `الإدارة (${user.name}) رنّت على الفني ${tech.name}.`,
+    actorType: 'admin', actorId: user.id, actorName: user.name, visible: false,
+  });
+  push.notifyPending();
+
+  const data = await domain.ticketWithDetails(ticket.id);
+  const payload = domain.serializeTicket(data.ticket, data.events, data.technician);
+  payload.ring = await latestRing(ticket.id);
+  res.status(201).json({ ok: true, ring: { id: Number(ring.id), technician: tech.name }, ticket: payload });
 }));
 
 router.post('/admin/tickets/:id/status', wrap(async (req, res) => {
@@ -828,6 +897,56 @@ router.post('/tech/tickets/:id/open', wrap(async (req, res) => {
   await notifyTechActivity({ ticket, action: 'opened', actorName: name });
   res.status(201).json({ ok: true });
 }));
+
+// ================= رنة الفني (ناحية الفني) =================
+// التطبيق بيسأل هنا: فيه رنة لسه مفتوحة علىّ؟ عشان الرنة تكمّل حتى لو الإشعار
+// ماوصلش (تطبيق مفتوح ومفيش إشعار)، وتقف أول ما الفني يرد أو يقفلها.
+router.get('/tech/rings/pending', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const row = await db.one(
+    `select r.id, r.ticket_id, r.admin_name, r.created_at, r.expires_at,
+            t.number, t.name, t.problem
+       from ticket_rings r
+       join tickets t on t.id = r.ticket_id
+      where r.technician_id = $1
+        and r.answered_at is null and r.dismissed_at is null and r.expires_at > now()
+      order by r.id desc limit 1`,
+    [user.id]
+  );
+  if (!row) return res.json({ ring: null });
+  res.json({
+    ring: {
+      id: Number(row.id),
+      ticketId: Number(row.ticket_id),
+      ticketNumber: row.number,
+      customerName: row.name,
+      problemLabel: domain.PROBLEM_LABEL[row.problem] || '',
+      adminName: row.admin_name || null,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+    },
+  });
+}));
+
+// رد على الرنة أو قفلها: الرنة بتتقفل للفني ده وبس، والرنة القديمة اللي خلص وقتها
+// مش بتتلمس. الرد معناه إنه فتح البلاغ (والتطبيق بيسجّل «فتح البلاغ» في نفس اللحظة).
+async function closeRing(req, res, action) {
+  const user = await auth.currentUser(req);
+  const column = action === 'answer' ? 'answered_at' : 'dismissed_at';
+  const row = await db.one(
+    `update ticket_rings
+        set ${column} = now()
+      where id = $1 and technician_id = $2
+        and answered_at is null and dismissed_at is null
+      returning id, ticket_id`,
+    [req.params.id, user.id]
+  );
+  if (!row) return res.status(404).json({ error: 'not_found' });
+  res.json({ ok: true, ticketId: Number(row.ticket_id) });
+}
+
+router.post('/tech/rings/:id/answer', wrap((req, res) => closeRing(req, res, 'answer')));
+router.post('/tech/rings/:id/dismiss', wrap((req, res) => closeRing(req, res, 'dismiss')));
 
 router.get('/tech/tickets/:id/messages', wrap(async (req, res) => {
   const ctx = await techTicket(req, res);

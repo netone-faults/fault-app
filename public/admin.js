@@ -271,6 +271,27 @@
     renderDetail(state.detail);
   }
 
+  // نص حالة الرنة اللي تحت زرار «رن»: لسه بيرن، رد، قفل، ولا خلص وقتها.
+  function ringHint(ticket) {
+    const r = ticket && ticket.ring;
+    if (!r) return 'الرنة بتخلّي موبايل الفني يرن زي مكالمة جاية لحد ما يفتح البلاغ.';
+    if (r.answeredAt) return `الفني رد على الرنة ${timeAgo(r.answeredAt)}.`;
+    if (r.dismissedAt) return `الفني قفل الرنة ${timeAgo(r.dismissedAt)}.`;
+    if (r.expired) return 'الرنة الأخيرة خلص وقتها من غير رد.';
+    return 'بيرن دلوقتي — الفني لسه ماردّش.';
+  }
+
+  // رقم الفني محفوظ أرقام بس (20 + الرقم)، فبنعرضه وبنطلبه بالشكل الدولي.
+  function phoneLabel(phone) {
+    const d = String(phone || '').replace(/[^0-9]/g, '');
+    return d.startsWith('20') && d.length >= 11 ? `+${d}` : d;
+  }
+
+  function phoneHref(phone) {
+    const d = String(phone || '').replace(/[^0-9]/g, '');
+    if (!d) return '';
+    return `tel:${d.startsWith('20') && d.length >= 11 ? `+${d}` : d}`;
+  }
   function renderDetail(ticket) {
     const activity = (state.detail && state.detail.activity) || ticket.activity || [];
     const techOptions = state.technicians.filter((t) => t.active)
@@ -301,6 +322,19 @@
           <a class="fa-btn fa-btn-sm" href="tel:+${esc(ticket.phone)}">اتصل بالعميل</a>
           <a class="fa-btn fa-btn-sm" href="${FA.waLink(ticket.phone)}" target="_blank" rel="noopener">واتساب</a>
         </div>
+      </div>
+
+      <!-- ===== رنة الفني + الاتصال بيه ===== -->
+      <div class="fa-card" id="d-tech-card">
+        <p class="fa-label">الفني المسؤول</p>
+        ${ticket.technician ? `
+          <p class="fa-card-sub">${esc(ticket.technician.name)}${ticket.technician.phone ? ` · <a class="is-ltr" href="${esc(phoneHref(ticket.technician.phone))}">${esc(phoneLabel(ticket.technician.phone))}</a>` : ''}</p>
+          <div class="fa-row">
+            <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="d-ring">رن للفني</button>
+            ${ticket.technician.phone ? `<a class="fa-btn fa-btn-sm" href="${esc(phoneHref(ticket.technician.phone))}">اتصل بالفني</a>` : ''}
+          </div>
+          <p class="fa-hint" id="d-ring-hint">${esc(ringHint(ticket))}</p>`
+          : '<p class="fa-hint">البلاغ لسه متبعتش لفني. ابعته لفني الأول عشان تقدر ترن عليه.</p>'}
       </div>
 
       <div class="fa-card">
@@ -409,6 +443,26 @@
         toast('البلاغ اتبعت للفني، والعميل هيتبلغ على الواتساب لو متظبط.');
       } catch (e) { toast('الإرسال ماحصلش. جرب تاني.'); }
     });
+
+    // رن للفني: موبايله يرن زي مكالمة جاية لحد ما يفتح البلاغ أو يقفل الرنة.
+    const ringBtn = $('d-ring');
+    if (ringBtn) {
+      ringBtn.addEventListener('click', async () => {
+        ringBtn.disabled = true;
+        try {
+          const data = await api(`/api/admin/tickets/${ticket.id}/ring`, { method: 'POST' });
+          const messages = (state.detail && state.detail.messages) || [];
+          state.detail = data.ticket;
+          if (!state.detail.messages || !state.detail.messages.length) state.detail.messages = messages;
+          renderDetail(state.detail);
+          loadTickets(true).catch(() => {});
+          toast(`رنة رايحة لـ ${data.ring.technician} دلوقتي.`);
+        } catch (e) {
+          ringBtn.disabled = false;
+          toast(e.status === 400 ? 'ابعت البلاغ لفني الأول.' : 'الرنة ماحصلتش. جرب تاني.');
+        }
+      });
+    }
 
     $('d-status').querySelectorAll('[data-status]').forEach((btn) => {
       btn.addEventListener('click', async () => {

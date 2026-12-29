@@ -14,6 +14,104 @@
   const state = { me: null, tickets: [], filter: 'open', detail: null, ring: localStorage.getItem('fa-ring') !== 'off', seen: new Set(), seeded: false, timer: null, sound: 'alarm', impersonating: false };
   const ring = () => FA.play(state.sound || 'alarm');
 
+  // ===== رنة من الإدارة: موبايل الفني يرن زي مكالمة جاية =====
+  // الإدارة بتدوس «رن» في البلاغ ← السيرفر بيسجل رنة (ticket_rings) وبيبعت إشعار
+  // بنفس مسار الإشعارات. اللي بيحصل على الموبايل:
+  // - التطبيق مفتوح: شاشة رنة + الصفارة في لوب لحد ما الفني يدوس «رد» أو «إغلاق».
+  // - التطبيق مقفول: الإشعار نفسه بيظهر ويفضل على الشاشة، وأول ما الفني يفتحه
+  //   بنسأل السيرفر عن أي رنة لسه مفتوحة ونكمّل بيها (الصفارة واللوب).
+  const RING = { info: null, loop: null, vibe: null, expiry: null };
+
+  function ringAlarmOnce() {
+    try { return FA.play('alarm'); } catch (e) { return false; }
+  }
+
+  function ringLoopStop() {
+    if (RING.loop) { clearTimeout(RING.loop); RING.loop = null; }
+    if (RING.vibe) { clearTimeout(RING.vibe); RING.vibe = null; }
+    try { if (navigator.vibrate) navigator.vibrate(0); } catch (e) { /* ignore */ }
+    FA.stop();
+  }
+
+  function ringLoopStart() {
+    ringLoopStop();
+    const step = () => {
+      if (!RING.info) return;
+      ringAlarmOnce();
+      // الصفارة نفسها حوالي ١٢ ثانية، فبنعيدها قبل ما تخلص عشان الرنة تفضل شغالة.
+      RING.loop = setTimeout(step, 11000);
+    };
+    step();
+    const buzz = () => {
+      if (!RING.info) return;
+      try { if (navigator.vibrate) navigator.vibrate([900, 500, 900, 500, 900]); } catch (e) { /* ignore */ }
+      RING.vibe = setTimeout(buzz, 4200);
+    };
+    buzz();
+  }
+
+  function ringStop() {
+    ringLoopStop();
+    if (RING.expiry) { clearTimeout(RING.expiry); RING.expiry = null; }
+    RING.info = null;
+    const view = $('ring-view');
+    if (view) view.hidden = true;
+    document.body.classList.remove('fa-ring-on');
+  }
+
+  function ringShow(info) {
+    if (!info) return;
+    if (RING.info && Number(RING.info.id) === Number(info.id)) return;
+    RING.info = info;
+    $('ring-title').textContent = info.adminName ? `${info.adminName} بيدق عليك` : 'الإدارة بتدق عليك';
+    $('ring-sub').textContent = `بلاغ ${info.ticketNumber} · ${info.customerName}`
+      + (info.problemLabel ? ` · ${info.problemLabel}` : '');
+    $('ring-hint').textContent = 'دوس «رد» عشان تفتح البلاغ، والرنة بتقف لوحدها.';
+    $('ring-view').hidden = false;
+    document.body.classList.add('fa-ring-on');
+    // الصوت لازم لمسة الأول على الآيفون؛ اللمسة اللي جابت الفني هنا بتكفي في العادة.
+    FA.arm();
+    ringLoopStart();
+    if (RING.expiry) clearTimeout(RING.expiry);
+    const ringId = Number(info.id);
+    const ms = Math.max(3000, new Date(info.expiresAt).getTime() - Date.now());
+    RING.expiry = setTimeout(() => {
+      // وقت الرنة خلص: السيرفر مش هيعتبرها مفتوحة تاني، فمنسيبش الصفارة شغالة للأبد.
+      if (!RING.info || Number(RING.info.id) !== ringId) return;
+      $('ring-hint').textContent = 'الرنة خلص وقتها. البلاغ لسه موجود في اللستة.';
+      setTimeout(() => { if (RING.info && Number(RING.info.id) === ringId) ringStop(); }, 4000);
+    }, ms);
+  }
+
+  // الرنة بتتقفل عند الفني والسيرفر يعرف، عشان لو فتح التطبيق تاني مترنش من جديد.
+  function ringClose(action) {
+    const info = RING.info;
+    ringStop();
+    if (info) api(`/api/tech/rings/${info.id}/${action}`, { method: 'POST' }).catch(() => {});
+    return info;
+  }
+
+  $('ring-answer').addEventListener('click', () => {
+    const info = ringClose('answer');
+    if (info) openTicket(info.ticketId);
+  });
+  $('ring-dismiss').addEventListener('click', () => { ringClose('dismiss'); });
+  // أي لمسة على شاشة الرنة بتفتح الصوت لو المتصفح كان ممنّعه.
+  $('ring-view').addEventListener('pointerdown', () => {
+    if (!RING.info) return;
+    FA.arm();
+    ringLoopStart();
+  }, { passive: true });
+
+  async function checkPendingRing() {
+    if ($('app-view').hidden) return;
+    try {
+      const data = await api('/api/tech/rings/pending');
+      if (data && data.ring) ringShow(data.ring);
+      else if (RING.info) ringStop();
+    } catch (e) { /* الشبكة قطعت: منقفلش رنة شغالة بسببها */ }
+  }
+
   async function boot() {
     $('ring-toggle').setAttribute('aria-pressed', String(state.ring));
     try {
@@ -245,14 +343,28 @@
         }
         if (state.ring && !payload.quiet) ring();
         loadTickets(true);
+        // رنة من الإدارة: بنجيب تفاصيلها من السيرفر ونعرض شاشة الرنة.
+        if (payload.kind === 'ticket_ring') checkPendingRing().catch(() => {});
       }
     });
     await renderPush();
     await loadTickets();
+    // رنة كانت مستنية والتطبيق كان مقفول؟ نكمّلها دلوقتي.
+    await checkPendingRing();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') checkPendingRing().catch(() => {});
+    });
     state.timer = setInterval(() => {
+      checkPendingRing().catch(() => {});
       if (document.visibilityState === 'visible' && !$('tab-list').hidden) loadTickets(true).catch(() => {});
     }, 20000);
-    const number = new URLSearchParams(location.search).get('t');
+    const params = new URLSearchParams(location.search);
+    const number = params.get('t');
+    // جاي من إشعار الرنة: شاشة الرنة تظهر الأول، والبلاغ بيتفتح لما يدوس «رد».
+    if (params.get('ring')) {
+      await checkPendingRing();
+      if (RING.info) return;
+    }
     if (number) {
       const t = state.tickets.find((x) => String(x.number) === String(number));
       if (t) openTicket(t.id);
@@ -351,6 +463,8 @@
     try {
       const data = await api(`/api/tech/tickets/${id}`);
       state.detail = data.ticket;
+      // فتح البلاغ معناه «رد» على الرنة لو كانت شغالة عليه.
+      if (RING.info && Number(RING.info.ticketId) === Number(id)) ringClose('answer');
       $('tab-list').hidden = true;
       $('tab-ticket').hidden = false;
       renderDetail(data.ticket);

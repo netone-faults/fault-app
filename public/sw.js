@@ -40,6 +40,35 @@ function b64ToBytes(base64String) {
 const QUIET_KINDS = { ticket_reaction: true };
 function isQuiet(data) { return Boolean(data && (data.quiet || QUIET_KINDS[data.kind])); }
 
+// رنة الإدارة للفني: إشعار بيفضل على الشاشة (requireInteraction) وبيعمل اهتزاز،
+// وبيفتح التطبيق على شاشة الرنة. لو التطبيق مفتوح، الصفحة نفسها هي اللي بتشغّل
+// الصفارة في لوب — الـ service worker مش مسموح له يشغّل صوت مستمر، والمتصفح
+// بيقفل الـ worker بعد ثواني من غير صفحة مفتوحة.
+const RING_KINDS = { ticket_ring: true };
+
+function ringIdFrom(url) {
+  try { return new URL(url || '/', self.location.origin).searchParams.get('ring'); } catch (e) { return null; }
+}
+
+async function showRing(data) {
+  const url = data.url || '/';
+  await self.registration.showNotification(data.title || 'رنة من الإدارة', {
+    body: data.body || 'افتح التطبيق ترد على الرنة.',
+    tag: `ring-${data.ticketId || 'x'}`,
+    renotify: true,
+    requireInteraction: true,
+    vibrate: [900, 400, 900, 400, 900],
+    silent: false,
+    lang: 'ar',
+    dir: 'rtl',
+    icon: '/icon-192.png',
+    badge: '/badge-96.png',
+    timestamp: Date.now(),
+    data: { url, kind: 'ticket_ring', ticketId: data.ticketId || null, ringId: ringIdFrom(url) },
+    actions: [{ action: 'open', title: 'رد' }, { action: 'done', title: 'إغلاق' }],
+  });
+}
+
 async function showPush(data) {
   const title = data.title || 'بلاغ جديد';
   const quiet = isQuiet(data);
@@ -54,6 +83,11 @@ async function showPush(data) {
         try { client.postMessage({ type: 'fa-push', payload: data }); } catch (e) { /* ignore */ }
       });
     } catch (e) { /* ignore */ }
+  }
+
+  if (RING_KINDS[data.kind]) {
+    await showRing(data);
+    return;
   }
 
   if (quiet) {
@@ -116,7 +150,16 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   const action = event.action;
   event.notification.close();
-  if (action === 'done') return;
+  const data = event.notification.data || {};
+  if (action === 'done') {
+    // «إغلاق» على إشعار الرنة: الرنة بتتقفل عند السيرفر كمان، مش على الشاشة بس.
+    if (data.kind === 'ticket_ring' && data.ringId) {
+      event.waitUntil(fetch(`/api/tech/rings/${data.ringId}/dismiss`, {
+        method: 'POST', credentials: 'include',
+      }).catch(() => {}));
+    }
+    return;
+  }
   const url = (event.notification.data && event.notification.data.url) || '/';
   event.waitUntil((async () => {
     const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });

@@ -1144,3 +1144,78 @@ test('رسالة في المحادثة بترن اللي بيستقبلها: ا�
   assert.ok(custMsgRows.some((r) => r.kind === 'customer_message' && r.target_role === 'admin' && r.sound === settings.sounds.owner));
   assert.ok(custMsgRows.some((r) => r.kind === 'customer_message' && r.target_role === 'tech' && Number(r.target_id) === techIds.mahmoud));
 });
+
+// ============ رنة الفني من الإدارة ============
+test('الإدارة ترن الفني: إشعار للفني بس، والفني يرد فتقف الرنة', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل الرنة', phone: '01099887766', line: '913', problem: 'router' },
+  });
+  const number = created.body.number;
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === number);
+
+  // بلاغ لسه متبعتش لفني: مفيش حد ترن عليه
+  const noTech = await call(`/api/admin/tickets/${ticket.id}/ring`, { method: 'POST', cookie: adminCookie });
+  assert.equal(noTech.status, 400);
+  assert.equal(noTech.body.error, 'no_technician');
+
+  await call(`/api/admin/tickets/${ticket.id}/assign`, {
+    method: 'POST', cookie: adminCookie, body: { technicianId: techIds.mahmoud },
+  });
+  const settings = await domain.getSettings();
+  const rung = await call(`/api/admin/tickets/${ticket.id}/ring`, { method: 'POST', cookie: adminCookie });
+  assert.equal(rung.status, 201);
+  assert.equal(rung.body.ring.technician, 'محمود عبد الله');
+  assert.equal(rung.body.ticket.ring.id, rung.body.ring.id, 'تفاصيل البلاغ بترجع ومعاها الرنة');
+
+  const note = await db.one(
+    `select kind, target_role, target_id, sound, url from notifications
+      where ticket_id = $1 and kind = 'ticket_ring' order by id desc limit 1`, [ticket.id]
+  );
+  assert.equal(note.target_role, 'tech', 'الفني هو اللي بيترن مش الإدارة');
+  assert.equal(Number(note.target_id), techIds.mahmoud);
+  assert.equal(note.sound, settings.sounds.tech);
+  assert.ok(note.url.includes(`ring=${rung.body.ring.id}`), 'الإشعار بيفتح على شاشة الرنة');
+
+  const pending = await call('/api/tech/rings/pending', { cookie: techCookies.mahmoud });
+  assert.equal(pending.status, 200);
+  assert.equal(pending.body.ring.id, rung.body.ring.id);
+  assert.equal(pending.body.ring.ticketNumber, number);
+  assert.equal(pending.body.ring.customerName, 'عميل الرنة');
+
+  // فني تاني مش شايف رنة مش بتاعته ومش قادر يقفلها
+  const otherLogin = await call('/api/auth/login', { method: 'POST', body: { role: 'tech', username: 'samy', password: 'tech1234' } });
+  techCookies.samy = cookieFrom(otherLogin);
+  const otherPending = await call('/api/tech/rings/pending', { cookie: techCookies.samy });
+  assert.equal(otherPending.body.ring, null);
+  const stolen = await call(`/api/tech/rings/${rung.body.ring.id}/answer`, { method: 'POST', cookie: techCookies.samy });
+  assert.equal(stolen.status, 404);
+
+  const answered = await call(`/api/tech/rings/${rung.body.ring.id}/answer`, { method: 'POST', cookie: techCookies.mahmoud });
+  assert.equal(answered.status, 200);
+  const afterAnswer = await call('/api/tech/rings/pending', { cookie: techCookies.mahmoud });
+  assert.equal(afterAnswer.body.ring, null, 'الرنة بتقف أول ما الفني يرد');
+
+  const detail = await call(`/api/admin/tickets/${ticket.id}`, { cookie: adminCookie });
+  assert.ok(detail.body.ticket.ring.answeredAt, 'الإدارة بتشوف إن الفني رد على الرنة');
+});
+
+test('الرنة اللي خلص وقتها مبتفضلش ترن على الفني', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل رنة قديمة', phone: '01077665544', line: '914', problem: 'other' },
+  });
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === created.body.number);
+  await call(`/api/admin/tickets/${ticket.id}/assign`, {
+    method: 'POST', cookie: adminCookie, body: { technicianId: techIds.samy },
+  });
+  const rung = await call(`/api/admin/tickets/${ticket.id}/ring`, { method: 'POST', cookie: adminCookie });
+  assert.equal(rung.status, 201);
+
+  const before = await call('/api/tech/rings/pending', { cookie: techCookies.samy });
+  assert.equal(before.body.ring.id, rung.body.ring.id);
+
+  await db.q(`update ticket_rings set expires_at = now() - interval '1 second' where id = $1`, [rung.body.ring.id]);
+  const after = await call('/api/tech/rings/pending', { cookie: techCookies.samy });
+  assert.equal(after.body.ring, null, 'الرنة القديمة مش بتفضل ترن');
+});
