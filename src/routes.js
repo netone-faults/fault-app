@@ -880,7 +880,14 @@ router.patch('/admin/settings', wrap(async (req, res) => {
 }));
 
 // ================= الفنيين =================
-router.use('/tech', auth.requireRole('tech'));
+// أي طلب من صفحة الفني (وهي بتسأل عن بلاغاتها كل شوية) بيسجّل حضوره على طول،
+// فالحضور مايتعلقش بنبضة واحدة ممكن تفشل أو المتصفح يبطّأ مؤقتها.
+router.use('/tech', auth.requireRole('tech'), (req, res, next) => {
+  if (req.user && req.user.role === 'tech') {
+    presence.touch(req.user.id, { userAgent: req.headers['user-agent'] }).catch(() => {});
+  }
+  next();
+});
 
 // ================= حضور الفني (أونلاين / أوفلاين) =================
 // صفحة الفني بتبعت نبضة وهي مفتوحة. الإدارة بتشوف «أونلاين» طول ما آخر نبضة
