@@ -1316,7 +1316,16 @@ router.post('/push/test', auth.requireAny, wrap(async (req, res) => {
 
 router.get('/health', wrap(async (req, res) => {
   await db.one('select 1 as ok');
-  res.json({ ok: true, push: push.isConfigured(), whatsapp: wa.isConfigured() });
+  // تشخيص مؤقت: هل نبضات حضور الفنيين واصلة للسيرفر؟
+  let presence = null;
+  try {
+    const row = await db.one('select count(*)::int as rows, max(last_seen_at) as last from tech_presence');
+    presence = {
+      rows: (row && row.rows) || 0,
+      lastSeenSecondsAgo: row && row.last ? Math.max(0, Math.round((Date.now() - new Date(row.last).getTime()) / 1000)) : null,
+    };
+  } catch (err) { presence = { error: String(err.message || err) }; }
+  res.json({ ok: true, push: push.isConfigured(), whatsapp: wa.isConfigured(), presence });
 }));
 
 module.exports = router;
