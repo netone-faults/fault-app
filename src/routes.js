@@ -427,20 +427,64 @@ router.post('/tech/tickets/:id/audio', audioUploader, wrap(async (req, res) => {
 }));
 
 // ================= إشعارات الموبايل =================
+const TEST_DELAY_MAX = 45;
+
+function sleep(ms) { return new Promise((resolve) => { setTimeout(resolve, ms); }); }
+
+function tailOf(endpoint) {
+  const parts = String(endpoint || '').split('/').filter(Boolean);
+  return (parts.pop() || '').slice(-6);
+}
+
 router.get('/push/key', wrap(async (req, res) => {
   res.json({ key: push.publicKey(), configured: push.isConfigured() });
+}));
+
+// تشخيص للجهاز: هل الاشتراك محفوظ؟ آخر مرة السيرفر بعت فيها فعلاً؟
+router.get('/push/status', auth.requireAny, wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const devices = await db.many(
+    `select id, endpoint, user_agent, created_at, last_ok_at, last_error
+       from push_subscriptions
+      where role = $1 and subject_id = $2
+      order by id desc limit 10`,
+    [user.role, user.id]
+  );
+  const recent = await db.many(
+    `select id, kind, title, sent_count, attempts, last_error, sent_at, send_after, created_at
+       from notifications
+      where target_role = $1 and target_id = $2
+      order by id desc limit 5`,
+    [user.role, user.id]
+  );
+  res.json({
+    configured: push.isConfigured(),
+    now: new Date().toISOString(),
+    devices: devices.map((d) => ({
+      id: d.id,
+      tail: tailOf(d.endpoint),
+      userAgent: d.user_agent || '',
+      createdAt: d.created_at,
+      lastOkAt: d.last_ok_at,
+      lastError: d.last_error,
+    })),
+    recent,
+  });
 }));
 
 router.post('/push/subscribe', auth.requireAny, wrap(async (req, res) => {
   const user = await auth.currentUser(req);
   const sub = req.body?.subscription || req.body;
   if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) return bad(res, 'bad_subscription');
+  const ua = String(req.headers['user-agent'] || '');
+  const device = /Android/i.test(ua) ? 'أندرويد' : (/iPhone|iPad/i.test(ua) ? 'آيفون' : 'كمبيوتر');
   await db.q(
-    `insert into push_subscriptions (role, subject_id, endpoint, p256dh, auth, user_agent)
-     values ($1, $2, $3, $4, $5, $6)
+    `insert into push_subscriptions (role, subject_id, endpoint, p256dh, auth, user_agent, device, last_seen_at)
+     values ($1, $2, $3, $4, $5, $6, $7, now())
      on conflict (endpoint) do update set role = excluded.role, subject_id = excluded.subject_id,
-       p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent`,
-    [user.role, user.id, sub.endpoint, sub.keys.p256dh, sub.keys.auth, String(req.headers['user-agent'] || '').slice(0, 200)]
+       p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent,
+       device = excluded.device, last_seen_at = now()`,
+    [user.role, user.id, sub.endpoint, sub.keys.p256dh, sub.keys.auth, ua.slice(0, 200), device]
   );
   res.status(201).json({ ok: true });
 }));
@@ -451,15 +495,52 @@ router.post('/push/unsubscribe', auth.requireAny, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// إشعار تجريبي. لو اتبعت بـ delaySeconds، بيتجدول فعلياً على السيرفر
+// بعد المدة دي — عشان أيمن يقفل التطبيق ويشوف الإشعار وهو مقفول.
 router.post('/push/test', auth.requireAny, wrap(async (req, res) => {
   const user = await auth.currentUser(req);
-  await db.q(
-    `insert into notifications (kind, target_role, target_id, title, body, url)
-     values ('test', $1, $2, $3, $4, $5)`,
-    [user.role, user.id, 'إشعار تجريبي', 'لو الإشعار ده وصلك والشاشة مقفولة، يبقى كل حاجة شغالة.', '/']
+  const requested = Number(req.body?.delaySeconds);
+  const delay = Number.isFinite(requested) ? Math.max(0, Math.min(TEST_DELAY_MAX, Math.round(requested))) : 0;
+
+  const devices = await db.one(
+    `select count(*)::int as n from push_subscriptions where role = $1 and subject_id = $2`,
+    [user.role, user.id]
   );
-  const result = await push.dispatchPending();
-  res.json({ ok: true, ...result });
+  const count = (devices && devices.n) || 0;
+
+  const note = await db.one(
+    `insert into notifications (kind, target_role, target_id, title, body, url, send_after)
+     values ('test', $1, $2, $3, $4, $5, now() + ($6 || ' seconds')::interval)
+     returning id`,
+    [user.role, user.id, 'تجربة إشعار', 'لو الإشعار ده وصلك والتطبيق مقفول، يبقى الإشعارات شغالة صح ✓', '/',
+      String(delay)]
+  );
+
+  if (count === 0) {
+    await db.q(`update notifications set sent_at = now(), last_error = 'no_subscribers' where id = $1`, [note.id]);
+    return res.status(409).json({ ok: false, error: 'no_devices', devices: 0 });
+  }
+
+  const run = async () => {
+    if (delay > 0) await sleep(delay * 1000);
+    return push.dispatchPending({ ids: [note.id] });
+  };
+
+  if (process.env.VERCEL) {
+    // على فيرسل الدالة بتتجمد بعد الرد، فبنقولها تفضل شغالة لحد ما الإشعار يتبعت.
+    try {
+      const { waitUntil } = require('@vercel/functions');
+      waitUntil(run().catch((err) => console.error('[push] test send failed', err.message)));
+    } catch (e) {
+      await run();
+    }
+  } else if (delay > 0) {
+    setTimeout(() => { run().catch((err) => console.error('[push] test send failed', err.message)); }, delay * 1000).unref?.();
+  } else {
+    await run();
+  }
+
+  res.json({ ok: true, scheduled: delay > 0, delaySeconds: delay, devices: count, notificationId: note.id });
 }));
 
 router.get('/health', wrap(async (req, res) => {

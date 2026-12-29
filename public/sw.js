@@ -1,40 +1,86 @@
 'use strict';
-/* Service Worker: بيستقبل إشعارات الموبايل ويوريها حتى لو الصفحة مقفولة. */
+/* Service Worker: بيستقبل إشعارات الموبايل ويوريها حتى لو الصفحة مقفولة.
+   الطريق: السيرفر بيبعت Web Push ← جوجل بتوصلها للموبايل ← الموبايل بيفوّق الـ
+   service worker ده حتى لو مفيش صفحة مفتوحة ← هنا بنطلع الإشعار.
+   الصوت والاهتزاز بتاع الإشعار بيتحكموا من إعدادات أندرويد (قناة إشعارات التطبيق). */
 
-self.addEventListener('install', (event) => {
-  self.skipWaiting();
-});
+const VERSION = 'v3';
+const DEFAULT_TAG = 'fault-app';
+
+self.addEventListener('install', () => { self.skipWaiting(); });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
-});
-
-self.addEventListener('push', (event) => {
-  let data = {};
-  try { data = event.data ? event.data.json() : {}; } catch (e) { data = { title: 'بلاغ جديد' }; }
-  const title = data.title || 'بلاغ جديد';
-  const body = data.body || '';
-  const url = data.url || '/';
   event.waitUntil((async () => {
-    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    clients.forEach((client) => client.postMessage({ type: 'fa-push', payload: data }));
-    await self.registration.showNotification(title, {
-      body,
-      tag: data.tag || 'fault-app',
-      renotify: true,
-      requireInteraction: true,
-      vibrate: [400, 150, 400, 150, 700],
-      lang: 'ar',
-      dir: 'rtl',
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      data: { url },
-    });
+    await self.clients.claim();
   })());
 });
 
+// وجود المستمع ده بيخلّي كروم يعتبر الصفحة تطبيق قابل للتثبيت.
+// مش بيعترض ولا بيغيّر أي طلب.
+self.addEventListener('fetch', () => { /* pass-through */ });
+
+function parsePush(event) {
+  if (!event.data) return {};
+  try { return event.data.json() || {}; } catch (e) {
+    try { return { body: event.data.text() }; } catch (e2) { return {}; }
+  }
+}
+
+function b64ToBytes(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = self.atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+async function showPush(data) {
+  const title = data.title || 'بلاغ جديد';
+  const tag = data.tag || (data.ticketId ? `ticket-${data.ticketId}` : DEFAULT_TAG);
+  // لو فيه صفحة مفتوحة: خلّيها ترن بالصوت المخصص بتاعها كمان.
+  try {
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    clients.forEach((client) => {
+      try { client.postMessage({ type: 'fa-push', payload: data }); } catch (e) { /* ignore */ }
+    });
+  } catch (e) { /* ignore */ }
+
+  await self.registration.showNotification(title, {
+    body: data.body || '',
+    tag,
+    renotify: true,
+    requireInteraction: true,
+    vibrate: [500, 200, 500, 200, 900],
+    silent: false,
+    lang: 'ar',
+    dir: 'rtl',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    timestamp: Date.now(),
+    data: { url: data.url || '/', kind: data.kind || 'fault', ticketId: data.ticketId || null },
+    actions: [{ action: 'open', title: 'افتح' }, { action: 'done', title: 'تم' }],
+  });
+}
+
+self.addEventListener('push', (event) => {
+  const data = parsePush(event);
+  event.waitUntil(showPush(data).catch((err) => {
+    // لو الإشعار فشل لأي سبب، منسيبش الحدث من غير إشعار خالص.
+    return self.registration.showNotification(data.title || 'بلاغ جديد', {
+      body: data.body || 'افتح التطبيق تشوف التفاصيل.',
+      tag: DEFAULT_TAG,
+      dir: 'rtl',
+      lang: 'ar',
+      icon: '/icon-192.png',
+    }).catch(() => {});
+  }));
+});
+
 self.addEventListener('notificationclick', (event) => {
+  const action = event.action;
   event.notification.close();
+  if (action === 'done') return;
   const url = (event.notification.data && event.notification.data.url) || '/';
   event.waitUntil((async () => {
     const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
@@ -48,3 +94,35 @@ self.addEventListener('notificationclick', (event) => {
     if (self.clients.openWindow) await self.clients.openWindow(url);
   })());
 });
+
+// كروم بيسأل هنا لما يجدّد الاشتراك (تحديث المتصفح، مسح بيانات، إلخ).
+// من غير المعالجة دي، الاشتراك بيبوظ والإشعارات بتقف من غير ما حد يعرف.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil((async () => {
+    try {
+      let sub = event.newSubscription;
+      if (!sub) {
+        let key = event.oldSubscription && event.oldSubscription.options
+          && event.oldSubscription.options.applicationServerKey;
+        if (!key) {
+          const res = await fetch('/api/push/key', { credentials: 'include' });
+          const body = await res.json();
+          key = body && body.key ? b64ToBytes(body.key) : null;
+        }
+        if (!key) return;
+        sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      }
+      await fetch('/api/push/subscribe', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription: sub.toJSON() }),
+      });
+    } catch (e) { /* ignore */ }
+  })());
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'fa-skip-waiting') self.skipWaiting();
+});
+

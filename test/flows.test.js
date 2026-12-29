@@ -293,6 +293,46 @@ test('بلاغ جديد بيولّد تنبيه للإدارة، والإشعا�
   assert.equal(after.sent_count, 1);
 });
 
+// ============ 3b) الإشعار التجريبي المجدول ============
+test('الإشعار التجريبي المجدول مابيتبعتش فورًا وبيوصل بعد المدة', async () => {
+  fakePushHits = [];
+  const res = await call('/api/push/test', { method: 'POST', cookie: adminCookie, body: { delaySeconds: 1 } });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.scheduled, true);
+  assert.ok(res.body.devices >= 1, 'لازم جهاز مسجل');
+
+  const note = await db.one('select * from notifications where id = $1', [res.body.notificationId]);
+  assert.equal(note.sent_at, null, 'الإشعار المجدول ميتسجلش كمتبعت');
+  assert.ok(new Date(note.send_after) > new Date(), 'وقت الإرسال لازم يبقى في المستقبل');
+
+  // أي إرسال فوري (زي اللي بيحصل بعد أي طلب) مش بياخده قبل ميعاده.
+  await push.dispatchPending();
+  assert.equal(fakePushHits.length, 0, 'المجدول ميتاخدش قبل ميعاده');
+
+  await new Promise((resolve) => { setTimeout(resolve, 1600); });
+  const after = await db.one('select sent_at, sent_count from notifications where id = $1', [res.body.notificationId]);
+  assert.ok(after.sent_at, 'لازم يتبعت بعد المدة');
+  assert.equal(after.sent_count, 1);
+  assert.equal(fakePushHits.length, 1, 'الجهاز لازم يستقبل الإشعار التجريبي');
+});
+
+test('تشخيص الإشعارات بيرجّع الجهاز المسجل وآخر إشعار', async () => {
+  const res = await call('/api/push/status', { cookie: adminCookie });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.configured, true);
+  assert.ok(res.body.devices.length >= 1, 'لازم جهاز مسجل');
+  assert.ok(res.body.devices[0].tail, 'لازم آخر جزء من الـ endpoint');
+  assert.ok(res.body.recent.length >= 1, 'لازم آخر الإشعارات');
+});
+
+test('من غير جهاز مسجل: الإشعار التجريبي بيرجّع no_devices', async () => {
+  await db.q('delete from push_subscriptions');
+  const res = await call('/api/push/test', { method: 'POST', cookie: adminCookie, body: { delaySeconds: 0 } });
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error, 'no_devices');
+  assert.equal(res.body.devices, 0);
+});
+
 // ============ 4) واتساب ============
 test('تصنيف رسايل واتساب: العطل بس هو اللي بيعمل بلاغ', () => {
   const wa = require('../src/whatsapp');

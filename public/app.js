@@ -296,6 +296,15 @@ window.FA = (function () {
   }
 
   // ================= إشعارات الموبايل (Web Push) =================
+  // الإشعار الحقيقي بييجي من السيرفر عن طريق خدمة الإشعارات بتاعة المتصفح،
+  // فبيوصل والتطبيق مقفول. اللي بيحصل هنا: نطلب الإذن، نعمل اشتراك،
+  // ونحفظه على السيرفر. ولو الاشتراك قديم أو باظ بنعمله من جديد.
+  let installEvent = null;
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    installEvent = event;
+  });
+
   function pushSupported() {
     return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   }
@@ -317,40 +326,141 @@ window.FA = (function () {
     return out;
   }
 
+  function bytesEqual(a, b) {
+    if (!a || !b) return false;
+    const x = new Uint8Array(a);
+    const y = new Uint8Array(b);
+    if (x.length !== y.length) return false;
+    for (let i = 0; i < x.length; i += 1) if (x[i] !== y[i]) return false;
+    return true;
+  }
+
+  // مفتاح السيرفر اتغيّر؟ معناها الاشتراك القديم مش هيعرف يستقبل حاجة.
+  function subscriptionMatchesKey(sub, keyB64) {
+    try {
+      const key = sub.options && sub.options.applicationServerKey;
+      if (!key) return true;
+      return bytesEqual(key, urlBase64ToUint8Array(keyB64));
+    } catch (e) { return true; }
+  }
+
   async function registerWorker() {
     if (!('serviceWorker' in navigator)) return null;
-    try { return await navigator.serviceWorker.register('/sw.js'); } catch (e) { return null; }
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' });
+      try { await reg.update(); } catch (e) { /* ignore */ }
+      return reg;
+    } catch (e) { return null; }
+  }
+
+  async function currentSubscription() {
+    if (!('serviceWorker' in navigator)) return null;
+    const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+    if (!reg) return null;
+    try { return await reg.pushManager.getSubscription(); } catch (e) { return null; }
+  }
+
+  function endpointTail(sub) {
+    if (!sub || !sub.endpoint) return null;
+    const id = String(sub.endpoint).split('/').filter(Boolean).pop() || '';
+    return id.slice(-6);
   }
 
   async function pushStatus() {
-    if (!pushSupported()) return { state: 'unsupported' };
-    const reg = await navigator.serviceWorker.getRegistration('/sw.js');
-    const sub = reg ? await reg.pushManager.getSubscription() : null;
-    return { state: sub ? 'on' : (Notification.permission === 'denied' ? 'blocked' : 'off'), subscription: sub };
+    const base = {
+      supported: pushSupported(),
+      permission: 'Notification' in window ? Notification.permission : 'unsupported',
+      standalone: standalone(),
+      installable: !!installEvent,
+      state: 'unsupported',
+      subscription: null,
+      endpointTail: null,
+      serverKey: false,
+    };
+    if (!pushSupported()) return base;
+    let serverKey = false;
+    let key = null;
+    try {
+      const data = await api('/api/push/key');
+      key = data && data.key ? data.key : null;
+      serverKey = !!key;
+    } catch (e) { /* ignore */ }
+    const sub = await currentSubscription();
+    const stale = !!(sub && key && !subscriptionMatchesKey(sub, key));
+    let state = 'off';
+    if (sub && stale) state = 'stale';
+    else if (sub) state = 'on';
+    else if (Notification.permission === 'denied') state = 'blocked';
+    return { ...base, state, subscription: sub, endpointTail: endpointTail(sub), serverKey, stale };
+  }
+
+  async function saveSubscription(sub) {
+    await api('/api/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
+  }
+
+  // بيتنادى مع كل فتح للتطبيق: بيخلّي السيرفر عنده آخر اشتراك للجهاز ده،
+  // فلو الاشتراك اتجدد من غير ما حد ياخد باله، بيتحدّث لوحده.
+  async function syncPush() {
+    if (!pushSupported() || Notification.permission !== 'granted') return null;
+    const sub = await currentSubscription();
+    if (!sub) return null;
+    try { await saveSubscription(sub); } catch (e) { return null; }
+    return sub;
   }
 
   async function enablePush() {
     if (!pushSupported()) throw new Error('push_unsupported');
-    const { key } = await api('/api/push/key');
+    const data = await api('/api/push/key');
+    const key = data && data.key;
     if (!key) throw new Error('push_not_configured');
     const permission = await Notification.requestPermission();
     if (permission !== 'granted') throw new Error('permission_denied');
     await registerWorker();
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
+    // اشتراك قديم بمفتاح قديم = ميت. بنشيله ونعمل واحد جديد.
+    if (sub && !subscriptionMatchesKey(sub, key)) {
+      try { await sub.unsubscribe(); } catch (e) { /* ignore */ }
+      sub = null;
+    }
     if (!sub) {
       sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(key) });
     }
-    await api('/api/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
+    await saveSubscription(sub);
     return sub;
   }
 
   async function disablePush() {
-    const reg = await navigator.serviceWorker.getRegistration('/sw.js');
-    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    const sub = await currentSubscription();
     if (sub) {
       await api('/api/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {});
       await sub.unsubscribe().catch(() => {});
+    }
+  }
+
+  // إشعار تجريبي بيتبعت من السيرفر بعد شوية ثواني، عشان يتأكد إنه بيوصل
+  // والتطبيق مقفول فعلاً (مش مجرد صفحة مفتوحة بترن).
+  async function pushTest(delaySeconds) {
+    return api('/api/push/test', { method: 'POST', body: { delaySeconds } });
+  }
+
+  async function pushServerStatus() {
+    return api('/api/push/status');
+  }
+
+  function installAvailable() {
+    return !!installEvent;
+  }
+
+  async function promptInstall() {
+    if (!installEvent) return false;
+    try {
+      installEvent.prompt();
+      const choice = await installEvent.userChoice;
+      installEvent = null;
+      return !!(choice && choice.outcome === 'accepted');
+    } catch (e) {
+      return false;
     }
   }
 
@@ -387,6 +497,7 @@ window.FA = (function () {
     esc, fmtTime, timeAgo, api, toast,
     arm, play, stop, createRecorder,
     pushSupported, pushStatus, enablePush, disablePush, registerWorker, isIos, standalone,
+    syncPush, pushTest, pushServerStatus, endpointTail, installAvailable, promptInstall,
     chip, timeline, waLink,
   };
 })();

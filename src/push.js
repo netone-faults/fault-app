@@ -65,12 +65,25 @@ function publicKey() {
   return (vapid && vapid.publicKey) || process.env.VAPID_PUBLIC_KEY || null;
 }
 
-async function dispatchPending({ limit = 50 } = {}) {
+// الإرسال الفعلي. بيبعت كل إشعار مستني (أو إشعارات محددة بالـ id)،
+// وبيعيد المحاولة لو الخطأ مؤقت، وبيمسح الاشتراكات الميتة.
+const MAX_ATTEMPTS = 6;
+
+async function dispatchPending({ limit = 50, ids = null } = {}) {
   if (!configured && !(await init())) return { sent: 0, skipped: 'not_configured' };
-  const pending = await db.many(
-    `select * from notifications where sent_at is null order by id asc limit $1`, [limit]
-  );
+  const pending = ids && ids.length
+    ? await db.many(
+        `select * from notifications
+          where sent_at is null and send_after <= now() and id = any($1::bigint[])
+          order by id asc`, [ids]
+      )
+    : await db.many(
+        `select * from notifications
+          where sent_at is null and send_after <= now()
+          order by id asc limit $1`, [limit]
+      );
   let sent = 0;
+  let failed = 0;
   for (const note of pending) {
     const subs = await db.many(
       `select * from push_subscriptions
@@ -79,6 +92,7 @@ async function dispatchPending({ limit = 50 } = {}) {
     );
     let delivered = 0;
     let lastError = null;
+    let retryable = false;
     const payload = JSON.stringify({
       title: note.title,
       body: note.body || '',
@@ -86,14 +100,14 @@ async function dispatchPending({ limit = 50 } = {}) {
       kind: note.kind,
       ticketId: note.ticket_id,
       sound: note.sound || null,
-      tag: note.ticket_id ? `ticket-${note.ticket_id}` : note.kind,
+      tag: note.ticket_id ? `ticket-${note.ticket_id}` : `${note.kind}-${note.id}`,
     });
     for (const sub of subs) {
       try {
         await webpush.sendNotification(
           { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
           payload,
-          { TTL: 3600, urgency: 'high' }
+          { TTL: 1800, urgency: 'high' }
         );
         delivered += 1;
         sent += 1;
@@ -101,18 +115,32 @@ async function dispatchPending({ limit = 50 } = {}) {
       } catch (err) {
         lastError = `${err.statusCode || ''} ${err.message}`.trim();
         if (err.statusCode === 404 || err.statusCode === 410) {
+          // الاشتراك ميت (التطبيق اتشال أو بيانات المتصفح اتمسحت).
           await db.q('delete from push_subscriptions where id = $1', [sub.id]);
         } else {
+          retryable = true;
           await db.q('update push_subscriptions set last_error = $2 where id = $1', [sub.id, lastError]);
         }
       }
     }
+    if (delivered === 0) failed += 1;
+    const attempts = Number(note.attempts || 0) + 1;
+    const giveUp = attempts >= MAX_ATTEMPTS || subs.length === 0 || !retryable;
+    const done = delivered > 0 || giveUp;
     await db.q(
-      `update notifications set sent_count = $2, last_error = $3, sent_at = now() where id = $1`,
-      [note.id, delivered, delivered === 0 ? (lastError || 'no_subscribers') : null]
+      `update notifications
+          set attempts = $2,
+              sent_count = $3,
+              delivered_count = $3,
+              last_error = $4,
+              sent_at = case when $5 then now() else sent_at end
+        where id = $1`,
+      [note.id, attempts, delivered,
+        delivered === 0 ? (lastError || (subs.length === 0 ? 'no_subscribers' : 'failed')) : null,
+        done]
     );
   }
-  return { sent, checked: pending.length };
+  return { sent, failed, checked: pending.length };
 }
 
 // بيتنادى بعد أي حدث بيغيّر حاجة. مجمّع (debounce) عشان الطلبات المتتالية متعملش شغل زيادة.

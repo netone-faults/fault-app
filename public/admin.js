@@ -64,9 +64,16 @@
     $('app-view').hidden = false;
     $('whoami').textContent = state.user ? state.user.name : '';
     FA.registerWorker();
+    // كل فتح: نأكد للسيرفر إن اشتراك الجهاز ده لسه شغال (لو اتجدد، بيتحدّث).
+    FA.syncPush().then(() => renderPushState()).catch(() => {});
     navigator.serviceWorker?.addEventListener('message', (event) => {
       if (event.data && event.data.type === 'fa-push') {
         const payload = event.data.payload || {};
+        if (payload.kind === 'test') {
+          pushNote = 'الإشعار وصل والتطبيق كان مفتوح ✓ — جرّبه تاني والتطبيق مقفول.';
+          renderPushState().catch(() => {});
+          toast('الإشعار وصل ✓');
+        }
         if (payload.kind === 'new_ticket' && state.ring) FA.play((state.settings && state.settings.sounds.owner) || 'alarm');
         loadTickets(true);
         loadInbox(true);
@@ -624,29 +631,97 @@
     });
   }
 
+  let pushNote = '';
+  let pushTimer = null;
+
+  function timeShort(iso) {
+    if (!iso) return '';
+    try {
+      return new Date(iso).toLocaleString('ar-EG', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+    } catch (e) { return ''; }
+  }
+
+  function countdown(seconds) {
+    const hint = $('push-hint');
+    let left = seconds;
+    hint.hidden = false;
+    hint.textContent = `اقفل التطبيق دلوقتي — الإشعار هيوصل بعد ${left} ثانية.`;
+    clearInterval(pushTimer);
+    pushTimer = setInterval(() => {
+      left -= 1;
+      if (left <= 0) {
+        clearInterval(pushTimer);
+        hint.textContent = 'لو الإشعار ماوصلش، بص على «إزاي أخلي الإشعار يرن بصوت؟» تحت.';
+        return;
+      }
+      hint.textContent = `اقفل التطبيق دلوقتي — الإشعار هيوصل بعد ${left} ثانية.`;
+    }, 1000);
+  }
+
   async function renderPushState() {
     const el = $('push-state');
+    const hint = $('push-hint');
+    const detail = $('push-detail');
+    const installWrap = $('push-install-wrap');
+    const help = $('push-help');
     if (!FA.pushSupported()) {
       el.textContent = 'المتصفح ده مش بيدعم إشعارات الموبايل. على الآيفون لازم تضيف الصفحة للشاشة الرئيسية الأول.';
+      installWrap.hidden = true;
+      detail.hidden = true;
+      help.hidden = true;
       return;
     }
-    const status = await FA.pushStatus();
-    if (status.state === 'on') el.textContent = 'الإشعارات شغالة على الجهاز ده ✓';
-    else if (status.state === 'blocked') el.textContent = 'الإشعارات متقفلة من إعدادات المتصفح. افتحها من إعدادات الموقع.';
-    else el.textContent = 'الإشعارات مش شغالة على الجهاز ده. اضغط «شغّل إشعارات الموبايل».';
-    const hint = $('push-hint');
-    if (FA.isIos() && !FA.standalone()) {
-      hint.textContent = 'على الآيفون: اضغط «مشاركة» ← «إضافة إلى الشاشة الرئيسية»، وبعدين افتح التطبيق من الأيقونة وشغّل الإشعارات من هنا.';
+    const st = await FA.pushStatus();
+    installWrap.hidden = !FA.installAvailable();
+    help.hidden = st.state !== 'on' && st.state !== 'stale';
+    if (st.state === 'on') {
+      el.textContent = st.standalone
+        ? 'الإشعارات شغالة والتطبيق مثبّت على الشاشة ✓'
+        : 'الإشعارات شغالة، بس التطبيق مش مثبّت على الشاشة. ثبّته عشان الإشعار يوصل وهو مقفول.';
+    } else if (st.state === 'stale') {
+      el.textContent = 'الاشتراك محتاج يتجدد. اضغط «شغّل إشعارات الموبايل» مرة واحدة.';
+    } else if (st.state === 'blocked') {
+      el.textContent = 'المتصفح رافض الإشعارات. دوس على علامة القفل جنب اللينك ← «الإشعارات» ← «السماح».';
+    } else {
+      el.textContent = 'الإشعارات مقفولة على الجهاز ده. اضغط «شغّل إشعارات الموبايل».';
+    }
+    if (FA.isIos() && !st.standalone) {
+      hint.textContent = 'على الآيفون: «مشاركة» ← «إضافة إلى الشاشة الرئيسية»، وبعدها افتح التطبيق من الأيقونة وشغّل الإشعارات.';
       hint.hidden = false;
-    } else if (!state.settings || state.settings.__waConfigured === undefined) {
+    } else if (pushNote) {
+      hint.textContent = pushNote;
+      hint.hidden = false;
+    } else {
       hint.hidden = true;
     }
+    // تشخيص من السيرفر: الاشتراك محفوظ؟ آخر إرسال قبلته خدمة الإشعارات؟
+    try {
+      const s = await FA.pushServerStatus();
+      const dev = (s.devices || [])[0];
+      const last = (s.recent || [])[0];
+      const bits = [];
+      if (dev) {
+        bits.push(dev.lastOkAt
+          ? `آخر إرسال قبلته خدمة الإشعارات: ${timeShort(dev.lastOkAt)}`
+          : 'الجهاز مسجل، ولسه مفيش إرسال مقبول');
+      } else {
+        bits.push('مفيش جهاز مسجل على السيرفر');
+      }
+      if (last) {
+        if (last.sent_count > 0) bits.push(`آخر إشعار اتبعت ${timeShort(last.sent_at || last.created_at)} ✓`);
+        else if (last.sent_at) bits.push(`آخر إشعار فشل ${timeShort(last.sent_at)}${last.last_error ? ` — ${last.last_error}` : ''}`);
+        else bits.push('فيه إشعار لسه مستني الإرسال');
+      }
+      detail.textContent = bits.join(' · ');
+      detail.hidden = !bits.length;
+    } catch (e) { detail.hidden = true; }
   }
 
   $('push-enable').addEventListener('click', async () => {
     try {
       FA.arm();
       await FA.enablePush();
+      pushNote = '';
       await renderPushState();
       toast('الإشعارات اتفعّلت على الجهاز ده.');
     } catch (err) {
@@ -661,15 +736,34 @@
 
   $('push-disable').addEventListener('click', async () => {
     await FA.disablePush();
+    pushNote = '';
     await renderPushState();
     toast('الإشعارات اتقفلت على الجهاز ده.');
   });
 
   $('push-test').addEventListener('click', async () => {
     try {
-      const res = await api('/api/push/test', { method: 'POST' });
-      toast(res.sent ? 'الإشعار التجريبي اتبعت.' : 'مفيش جهاز مسجل للإشعارات. شغّل الإشعارات الأول.');
-    } catch (e) { toast('الإشعار التجريبي مابعتش.'); }
+      FA.arm();
+      const res = await FA.pushTest(20);
+      if (!res.devices) {
+        pushNote = 'مفيش جهاز مسجل. اضغط «شغّل إشعارات الموبايل» الأول.';
+        await renderPushState();
+        toast('مفيش جهاز مسجل للإشعارات.');
+        return;
+      }
+      toast('هيوصل بعد ٢٠ ثانية — اقفل التطبيق دلوقتي.');
+      countdown(20);
+    } catch (e) {
+      pushNote = 'مفيش جهاز مسجل للإشعارات. شغّل الإشعارات الأول.';
+      await renderPushState();
+      toast('مفيش جهاز مسجل للإشعارات.');
+    }
+  });
+
+  $('push-install').addEventListener('click', async () => {
+    const ok = await FA.promptInstall();
+    toast(ok ? 'التطبيق بيتثبّت…' : 'التثبيت ماحصلش. جرّب من قائمة المتصفح «إضافة إلى الشاشة الرئيسية».');
+    await renderPushState();
   });
 
   $('save-settings').addEventListener('click', async () => {

@@ -42,39 +42,98 @@
     } finally { btn.disabled = false; }
   }
 
+  let pushNote = '';
+  let pushTimer = null;
+
+  function timeShort(iso) {
+    if (!iso) return '';
+    try {
+      return new Date(iso).toLocaleString('ar-EG', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+    } catch (e) { return ''; }
+  }
+
+  function countdown(seconds) {
+    const hint = $('push-hint');
+    let left = seconds;
+    hint.hidden = false;
+    hint.textContent = `اقفل التطبيق دلوقتي — الإشعار هيوصل بعد ${left} ثانية.`;
+    clearInterval(pushTimer);
+    pushTimer = setInterval(() => {
+      left -= 1;
+      if (left <= 0) {
+        clearInterval(pushTimer);
+        hint.textContent = 'لو الإشعار ماوصلش، شوف إعدادات الإشعارات والبطارية في الموبايل.';
+        return;
+      }
+      hint.textContent = `اقفل التطبيق دلوقتي — الإشعار هيوصل بعد ${left} ثانية.`;
+    }, 1000);
+  }
+
   async function renderPush() {
     const card = $('push-card');
     const el = $('push-state');
     const btn = $('push-enable');
     const hint = $('push-hint');
+    const detail = $('push-detail');
+    const installWrap = $('push-install-wrap');
     card.hidden = false;
     if (FA.isIos() && !FA.standalone()) {
       btn.hidden = true;
+      installWrap.hidden = true;
       el.textContent = 'عشان الإشعارات تشتغل على الآيفون، ضيف الصفحة للشاشة الرئيسية الأول.';
       hint.textContent = 'من سفاري: زر المشاركة ← «إضافة إلى الشاشة الرئيسية»، وبعدها افتحها من الأيقونة وشغّل الإشعارات.';
       hint.hidden = false;
       return;
     }
-    hint.hidden = true;
     if (!FA.pushSupported()) {
       btn.hidden = true;
+      installWrap.hidden = true;
+      hint.hidden = true;
       el.textContent = 'المتصفح ده مش بيدعم إشعارات الموبايل. افتح الصفحة من كروم.';
       return;
     }
     const st = await FA.pushStatus();
     btn.hidden = false;
+    installWrap.hidden = !FA.installAvailable();
     if (st.state === 'on') {
-      el.textContent = 'الإشعارات شغالة ✓ البلاغ الجديد هيوصلك بنغمة الموبايل حتى لو الشاشة مقفولة.';
+      el.textContent = st.standalone
+        ? 'الإشعارات شغالة والتطبيق مثبّت ✓ البلاغ الجديد هيوصلك حتى لو التطبيق مقفول.'
+        : 'الإشعارات شغالة ✓ بس ثبّت التطبيق على الشاشة عشان الإشعار يوصل وهو مقفول.';
       btn.textContent = 'قفل الإشعارات';
       btn.dataset.mode = 'off';
+    } else if (st.state === 'stale') {
+      el.textContent = 'الاشتراك محتاج يتجدد. اضغط «شغّل إشعارات الموبايل» مرة.';
+      btn.textContent = 'شغّل إشعارات الموبايل';
+      btn.dataset.mode = 'on';
     } else if (st.state === 'blocked') {
       btn.hidden = true;
-      el.textContent = 'الإشعارات مقفولة من المتصفح. افتحها من إعدادات الموقع في المتصفح.';
+      el.textContent = 'الإشعارات مقفولة من المتصفح. دوس على علامة القفل جنب اللينك ← «الإشعارات» ← «السماح».';
     } else {
-      el.textContent = 'شغّلها عشان البلاغ الجديد يوصلك بنغمة الموبايل زي أي إشعار عادي.';
+      el.textContent = 'شغّلها عشان البلاغ الجديد يوصلك بنغمة الموبايل زي أي إشعار عادي، والتطبيق مقفول.';
       btn.textContent = 'شغّل إشعارات الموبايل';
       btn.dataset.mode = 'on';
     }
+    if (pushNote) {
+      hint.textContent = pushNote;
+      hint.hidden = false;
+    } else {
+      hint.hidden = true;
+    }
+    try {
+      const s = await FA.pushServerStatus();
+      const dev = (s.devices || [])[0];
+      const last = (s.recent || [])[0];
+      const bits = [];
+      bits.push(dev
+        ? (dev.lastOkAt ? `آخر إرسال قبلته خدمة الإشعارات: ${timeShort(dev.lastOkAt)}` : 'الجهاز مسجل، ولسه مفيش إرسال مقبول')
+        : 'مفيش جهاز مسجل على السيرفر');
+      if (last) {
+        if (last.sent_count > 0) bits.push(`آخر إشعار اتبعت ${timeShort(last.sent_at || last.created_at)} ✓`);
+        else if (last.sent_at) bits.push(`آخر إشعار فشل${last.last_error ? ` — ${last.last_error}` : ''}`);
+      }
+      detail.textContent = bits.join(' · ');
+      detail.hidden = false;
+    } catch (e) { detail.hidden = true; }
   }
 
   async function loadImpSettings() {
@@ -126,6 +185,31 @@
     } finally { btn.disabled = false; }
   });
 
+  $('push-test').addEventListener('click', async () => {
+    try {
+      FA.arm();
+      const res = await FA.pushTest(20);
+      if (!res.devices) {
+        pushNote = 'مفيش جهاز مسجل. اضغط «شغّل إشعارات الموبايل» الأول.';
+        await renderPush();
+        toast('مفيش جهاز مسجل للإشعارات.');
+        return;
+      }
+      toast('هيوصل بعد ٢٠ ثانية — اقفل التطبيق دلوقتي.');
+      countdown(20);
+    } catch (e) {
+      pushNote = 'مفيش جهاز مسجل للإشعارات.';
+      await renderPush();
+      toast('مفيش جهاز مسجل للإشعارات.');
+    }
+  });
+
+  $('push-install').addEventListener('click', async () => {
+    const ok = await FA.promptInstall();
+    toast(ok ? 'التطبيق بيتثبّت…' : 'التثبيت ماحصلش. جرّب من قائمة المتصفح «إضافة إلى الشاشة الرئيسية».');
+    await renderPush();
+  });
+
   $('logout').addEventListener('click', async () => {
     await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
     location.reload();
@@ -142,8 +226,15 @@
     } catch (e) { /* ignore */ }
     if (state.impersonating) { $('imp-banner').hidden = false; $('imp-name').textContent = state.me.name; await loadImpSettings(); }
     FA.registerWorker();
+    FA.syncPush().then(() => renderPush()).catch(() => {});
     navigator.serviceWorker?.addEventListener('message', (event) => {
       if (event.data && event.data.type === 'fa-push') {
+        const payload = event.data.payload || {};
+        if (payload.kind === 'test') {
+          pushNote = 'الإشعار وصل والتطبيق كان مفتوح ✓ — جرّبه تاني والتطبيق مقفول.';
+          renderPush().catch(() => {});
+          toast('الإشعار وصل ✓');
+        }
         if (state.ring) ring();
         loadTickets(true);
       }
