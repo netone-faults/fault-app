@@ -618,7 +618,7 @@ window.FA = (function () {
   // بيقف خالص والتاب مش ظاهر، وبيبطّأ لو مفيش حركة، عشان ميزحمش السيرفر.
   // بيتابع المحادثة لوحدها. التاب المخفي بيفضل بيسأل بس على مهله (مش بيقف خالص)،
   // وأول ما يرجع ظاهر بيلحق فورًا ويقول اللي فاته.
-  function liveMessages({ url, after = 0, onNew, onSync, onCatchup, activeMs = 5000, idleMs = 10000, hiddenMs = 8000 }) {
+  function liveMessages({ url, after = 0, onNew, onSync, onCatchup, activeMs = 3000, idleMs = 10000, hiddenMs = 20000 }) {
     let last = Number(after) || 0;
     let timer = null;
     let stopped = false;
@@ -640,7 +640,9 @@ window.FA = (function () {
           if (onNew) onNew(fresh);
         } else { quiet += 1; }
       } catch (e) { quiet += 1; }
-      schedule(hidden ? hiddenMs : (quiet > 3 ? idleMs : activeMs));
+      // الصفحة الظاهرة تسأل كل ٣ ثواني على طول. التباطؤ بيرجع بس بعد دقيقة ونص
+      // من غير أي حركة، والمخفي بيسأل على مهله لأن الإشعار بيصحّيه على طول.
+      schedule(hidden ? hiddenMs : (quiet > 30 ? idleMs : activeMs));
     }
     function onVisible() {
       if (stopped || document.visibilityState !== 'visible') return;

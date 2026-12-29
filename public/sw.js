@@ -4,7 +4,7 @@
    service worker ده حتى لو مفيش صفحة مفتوحة ← هنا بنطلع الإشعار.
    الصوت والاهتزاز بتاع الإشعار بيتحكموا من إعدادات أندرويد (قناة إشعارات التطبيق). */
 
-const VERSION = 'v4';
+const VERSION = 'v5';
 const DEFAULT_TAG = 'fault-app';
 
 self.addEventListener('install', () => { self.skipWaiting(); });
@@ -35,16 +35,43 @@ function b64ToBytes(base64String) {
   return out;
 }
 
+// الإعجاب إشعار هادي: بيوصّل التحديث في نفس اللحظة من غير صوت ولا رنة،
+// والتاج بتاعه لوحده عشان ميمسحش إشعار رسالة لسه مااتقريتش.
+const QUIET_KINDS = { ticket_reaction: true };
+function isQuiet(data) { return Boolean(data && (data.quiet || QUIET_KINDS[data.kind])); }
+
 async function showPush(data) {
   const title = data.title || 'بلاغ جديد';
-  const tag = data.tag || (data.ticketId ? `ticket-${data.ticketId}` : DEFAULT_TAG);
-  // لو فيه صفحة مفتوحة: خلّيها ترن بالصوت المخصص بتاعها كمان.
-  try {
-    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    clients.forEach((client) => {
-      try { client.postMessage({ type: 'fa-push', payload: data }); } catch (e) { /* ignore */ }
+  const quiet = isQuiet(data);
+  const tag = quiet
+    ? `react-${data.ticketId || 'x'}`
+    : (data.tag || (data.ticketId ? `ticket-${data.ticketId}` : DEFAULT_TAG));
+  if (!quiet) {
+    // لو فيه صفحة مفتوحة: خلّيها ترن بالصوت المخصص بتاعها كمان.
+    try {
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      clients.forEach((client) => {
+        try { client.postMessage({ type: 'fa-push', payload: data }); } catch (e) { /* ignore */ }
+      });
+    } catch (e) { /* ignore */ }
+  }
+
+  if (quiet) {
+    await self.registration.showNotification(title, {
+      body: data.body || '',
+      tag,
+      renotify: false,
+      requireInteraction: false,
+      silent: true,
+      lang: 'ar',
+      dir: 'rtl',
+      icon: '/icon-192.png',
+      badge: '/badge-96.png',
+      timestamp: Date.now(),
+      data: { url: data.url || '/', kind: data.kind || 'fault', ticketId: data.ticketId || null },
     });
-  } catch (e) { /* ignore */ }
+    return;
+  }
 
   await self.registration.showNotification(title, {
     body: data.body || '',

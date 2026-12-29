@@ -930,3 +930,88 @@ test('الإعجاب بيظهر في استطلاع الطرف التاني حت
   const gone = await call(`/api/tech/tickets/${ticket.id}/messages?after=${msg.id}`, { cookie: techCookies.mahmoud });
   assert.equal(gone.body.reactions.filter((r) => Number(r.messageId) === Number(msg.id)).length, 0);
 });
+
+// الإعجاب زي الرد: بيبعت إشعار للطرف التاني في نفس اللحظة (مش مستني الاستطلاع).
+test('الإعجاب بيبعت إشعار للطرف التاني زي الرد، والشيل مبيبعتش', async () => {
+  const mk = (path) => {
+    const ecdh = crypto.createECDH('prime256v1');
+    ecdh.generateKeys();
+    return {
+      endpoint: `${process.env.FAKE_PUSH_URL}/push/${path}`,
+      keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') },
+    };
+  };
+
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل إعجاب', phone: '01099887755', line: '715', problem: 'router' },
+  });
+  const number = created.body.number;
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === number);
+  await call(`/api/admin/tickets/${ticket.id}/assign`, { method: 'POST', cookie: adminCookie, body: { technicianId: techIds.mahmoud } });
+
+  // جهاز الإدارة وجهاز العميل مسجلين للإشعارات
+  await call('/api/push/subscribe', { method: 'POST', cookie: adminCookie, body: { subscription: mk('admin-reaction') } });
+  const sub = await call(`/api/public/tickets/${number}/push`, {
+    method: 'POST', body: { phone: '01099887755', subscription: mk('customer-reaction') },
+  });
+  assert.equal(sub.status, 201);
+
+  const count = async () => Number((await db.one(
+    `select count(*)::int as n from notifications where kind = 'ticket_reaction' and ticket_id = $1`, [ticket.id]
+  )).n);
+
+  // الإدارة بتبعت رسالة، والعميل بيعمل إعجاب عليها
+  const sent = await call(`/api/admin/tickets/${ticket.id}/messages`, {
+    method: 'POST', cookie: adminCookie, body: { body: 'الفني هيمر عليك بعد شوية' },
+  });
+  const adminMsg = sent.body.messages.slice(-1)[0];
+
+  fakePushHits = [];
+  const before = await count();
+  const react = await call(`/api/public/tickets/${number}/messages/${adminMsg.id}/react`, {
+    method: 'POST', body: { emoji: '👍' },
+  });
+  assert.equal(react.status, 200);
+  assert.equal(await count(), before + 2, 'إعجاب العميل لازم يعمل إشعار للإدارة والفني');
+
+  const notes = await db.many(
+    `select target_role, target_id, sound from notifications
+      where kind = 'ticket_reaction' and ticket_id = $1 order by id asc`, [ticket.id]
+  );
+  assert.ok(notes.some((n) => n.target_role === 'admin'), 'تنبيه للإدارة');
+  assert.ok(notes.some((n) => n.target_role === 'tech' && Number(n.target_id) === techIds.mahmoud), 'تنبيه للفني المسؤول');
+  assert.ok(!notes.some((n) => n.target_role === 'customer'), 'اللي عمل التفاعل مش بيتبعتله إشعار');
+  assert.ok(notes.every((n) => n.sound === null), 'الإعجاب إشعار هادي من غير صوت');
+
+  // وبيتبعت للموبايل فعلاً في نفس اللحظة زي الرد (مش بيتسجل بس)
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.ok(fakePushHits.length >= 1, 'الإشعار لازم يوصل لجهاز الإدارة فورًا');
+  const delivered = await db.many(
+    `select target_role, sent_count from notifications where kind = 'ticket_reaction' and ticket_id = $1`, [ticket.id]
+  );
+  assert.ok(delivered.some((n) => n.target_role === 'admin' && Number(n.sent_count) >= 1), 'إشعار الإدارة لازم يتبعت');
+
+  // الإدارة بترد الإعجاب على رسالة العميل: الإشعار بيروح للعميل بس
+  const custSent = await call(`/api/public/tickets/${number}/messages`, {
+    method: 'POST', body: { body: 'تمام، مستني الفني' },
+  });
+  const custMsg = custSent.body.messages.slice(-1)[0];
+  const afterFirst = await count();
+  await call(`/api/admin/tickets/${ticket.id}/messages/${custMsg.id}/react`, {
+    method: 'POST', cookie: adminCookie, body: { emoji: '👍' },
+  });
+  const toCustomer = await db.many(
+    `select target_role from notifications where kind = 'ticket_reaction' and ticket_id = $1 order by id desc limit 1`, [ticket.id]
+  );
+  assert.equal(toCustomer[0].target_role, 'customer', 'إعجاب الإدارة لازم يوصل للعميل');
+  assert.equal(await count(), afterFirst + 1, 'العميل بس هو اللي بيتبعتله');
+
+  // شيل الإعجاب مش بيبعت إشعار (مفيش حاجة جديدة تتعرض)
+  const beforeRemove = await count();
+  const removed = await call(`/api/admin/tickets/${ticket.id}/messages/${custMsg.id}/react`, {
+    method: 'POST', cookie: adminCookie, body: { emoji: '👍' },
+  });
+  assert.equal(removed.status, 200);
+  assert.equal(await count(), beforeRemove, 'شيل الإعجاب مبيبعتش إشعار');
+});

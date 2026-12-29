@@ -243,7 +243,7 @@
           renderPush().catch(() => {});
           toast('الإشعار وصل ✓');
         }
-        if (state.ring) ring();
+        if (state.ring && !payload.quiet) ring();
         loadTickets(true);
       }
     });

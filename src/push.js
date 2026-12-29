@@ -104,6 +104,8 @@ async function dispatchPending({ limit = 50, ids = null } = {}) {
       kind: note.kind,
       ticketId: note.ticket_id,
       sound: note.sound || null,
+      // الإعجاب إشعار هادي: بيوصّل التحديث على طول من غير صوت ولا رنة.
+      quiet: note.kind === 'ticket_reaction',
       tag: note.ticket_id ? `ticket-${note.ticket_id}` : `${note.kind}-${note.id}`,
     });
     for (const sub of subs) {

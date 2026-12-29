@@ -232,6 +232,52 @@ router.post('/public/tickets/:number/push/test', wrap(async (req, res) => {
   res.status(201).json({ ok: true, id: Number(note.id), delaySeconds: delay });
 }));
 
+// ================= ردود الفعل (الإعجاب) =================
+// الإعجاب لازم يوصل للطرف التاني زي الرد بالظبط. الإشعار بيتسجّل هنا، واللي
+// بيبعته هو نفس المسار اللي بيبعت إشعار الرسايل بعد كل رد — فالصفحة المفتوحة
+// عند الطرف التاني بتسحب الجديد في نفس اللحظة بدل ما تستنى الاستطلاع الجاي.
+// مفيش إشعار للي عمل التفاعل نفسه، ولا لما الإعجاب يتشال.
+async function notifyReaction({ ticket, role, actorName, emoji, result }) {
+  if (!result || !(result.added || result.changed)) return 0;
+  // اللي عمل التفاعل مش بيتبعتله إشعار — الطرف التاني بس.
+  const actorSide = role === 'customer' ? 'customer' : 'staff';
+  const icon = String(emoji || '👍').slice(0, 4);
+  const who = String(actorName || '').trim() || (actorSide === 'customer' ? 'العميل' : 'الإدارة');
+  const rows = [];
+  if (actorSide !== 'customer') {
+    rows.push({
+      role: 'customer', id: null,
+      title: `رد فعل على رسالتك · بلاغ ${ticket.number}`,
+      body: `${who} عمل ${icon} على رسالة في المحادثة.`,
+      url: `/?n=${ticket.number}#track`,
+    });
+  }
+  if (actorSide !== 'staff') {
+    rows.push({
+      role: 'admin', id: null,
+      title: `${who} عمل ${icon} · بلاغ ${ticket.number}`,
+      body: 'رد فعل جديد على رسالة في المحادثة.',
+      url: `/admin.html?t=${ticket.number}`,
+    });
+    if (ticket.technician_id) {
+      rows.push({
+        role: 'tech', id: ticket.technician_id,
+        title: `${who} عمل ${icon} · بلاغ ${ticket.number}`,
+        body: 'رد فعل جديد على رسالة في المحادثة.',
+        url: `/tech.html?t=${ticket.number}`,
+      });
+    }
+  }
+  for (const row of rows) {
+    await db.q(
+      `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound)
+       values ('ticket_reaction', $1, $2, $3, $4, $5, $6, null)`,
+      [ticket.id, row.role, row.id, row.title, row.body, row.url]
+    );
+  }
+  return rows.length;
+}
+
 // تفاعل العميل على رسالة في بلاغه (واحد لكل عميل على كل رسالة).
 router.post('/public/tickets/:number/messages/:messageId/react', wrap(async (req, res) => {
   const ip = clientIp(req);
@@ -239,10 +285,12 @@ router.post('/public/tickets/:number/messages/:messageId/react', wrap(async (req
   const number = Number(String(req.params.number).replace(/[^0-9]/g, ''));
   const ticket = await domain.getTicketByNumber(number);
   if (!ticket) return res.status(404).json({ error: 'not_found' });
+  const emoji = String(req.body?.emoji || '👍').slice(0, 4);
   const result = await domain.toggleReaction(ticket.id, req.params.messageId, {
-    role: 'customer', actorId: Number(ticket.id), emoji: String(req.body?.emoji || '👍').slice(0, 4),
+    role: 'customer', actorId: Number(ticket.id), emoji,
   });
   if (!result.ok) return res.status(404).json({ error: 'not_found' });
+  await notifyReaction({ ticket, role: 'customer', actorName: ticket.name, emoji, result });
   const messages = await domain.listMessages(ticket.id);
   res.json({ ok: true, messages: messages.map(domain.serializeMessage) });
 }));
@@ -253,7 +301,7 @@ router.use('/admin', auth.requireRole('admin'));
 // العميل بيسأل عن أي رد جديد (من غير ما يرجّع الخيط كله كل مرة).
 router.get('/public/tickets/:number/messages', wrap(async (req, res) => {
   const ip = clientIp(req);
-  if (limited(`poll:${ip}`, 240, 10 * 60 * 1000)) return res.status(429).json({ error: 'too_many_lookups' });
+  if (limited(`poll:${ip}`, 600, 10 * 60 * 1000)) return res.status(429).json({ error: 'too_many_lookups' });
   const number = Number(String(req.params.number).replace(/[^0-9]/g, ''));
   if (!number) return bad(res, 'bad_number');
   const ticket = await domain.getTicketByNumber(number);
@@ -389,10 +437,12 @@ router.post('/admin/tickets/:id/messages/:messageId/react', wrap(async (req, res
   const user = await auth.currentUser(req);
   const ticket = await domain.getTicketById(req.params.id);
   if (!ticket) return res.status(404).json({ error: 'not_found' });
+  const emoji = String(req.body?.emoji || '👍').slice(0, 4);
   const result = await domain.toggleReaction(ticket.id, req.params.messageId, {
-    role: 'admin', actorId: Number(user.id), emoji: String(req.body?.emoji || '👍').slice(0, 4),
+    role: 'admin', actorId: Number(user.id), emoji,
   });
   if (!result.ok) return res.status(404).json({ error: 'not_found' });
+  await notifyReaction({ ticket, role: 'admin', actorName: user.name, emoji, result });
   const messages = await domain.listMessages(ticket.id);
   res.json({ ok: true, messages: messages.map(domain.serializeMessage) });
 }));
@@ -591,10 +641,12 @@ router.post('/tech/tickets/:id/messages', wrap(async (req, res) => {
 router.post('/tech/tickets/:id/messages/:messageId/react', wrap(async (req, res) => {
   const ctx = await techTicket(req, res);
   if (!ctx) return;
+  const emoji = String(req.body?.emoji || '👍').slice(0, 4);
   const result = await domain.toggleReaction(ctx.data.ticket.id, req.params.messageId, {
-    role: 'tech', actorId: Number(ctx.user.id), emoji: String(req.body?.emoji || '👍').slice(0, 4),
+    role: 'tech', actorId: Number(ctx.user.id), emoji,
   });
   if (!result.ok) return res.status(404).json({ error: 'not_found' });
+  await notifyReaction({ ticket: ctx.data.ticket, role: 'tech', actorName: ctx.user.name, emoji, result });
   const messages = await domain.listMessages(ctx.data.ticket.id);
   res.json({ ok: true, messages: messages.map(domain.serializeMessage) });
 }));
