@@ -150,7 +150,9 @@
     const chip = $('online-chip');
     if (!chip) return;
     const rows = Object.keys(map || {}).map((id) => map[id]).filter(Boolean);
-    const online = rows.filter((p) => p.state === 'online').length;
+    // الأونلاين = أي فني صفحته مفتوحة دلوقتي، حتى لو الإشعارات مقفولة على موبايله.
+    // دول بيتحسبوا في النقطة الصفرا اللي جنب الرقم، مش بره الرقم.
+    const online = rows.filter((p) => p.online || p.state === 'online' || p.state === 'no_push').length;
     const noPush = rows.filter((p) => p.state === 'no_push').length;
     $('online-num').textContent = String(online);
     chip.setAttribute('data-empty', online ? '0' : '1');
