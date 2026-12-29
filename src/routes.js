@@ -676,6 +676,29 @@ router.post('/admin/technicians', wrap(async (req, res) => {
   }
 }));
 
+// رنة على الفني من تاب «الفريق» — من غير بلاغ (زي «تعالى» أو «فينك»).
+// نفس جدول الرنات ونفس مسار الإشعارات، بس من غير بلاغ مرتبط.
+router.post('/admin/technicians/:id/ring', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const tech = await db.one('select id, name, phone, active from technicians where id = $1', [req.params.id]);
+  if (!tech || !tech.active) return bad(res, 'no_technician');
+
+  const settings = await domain.getSettings();
+  const ring = await db.one(
+    `insert into ticket_rings (ticket_id, technician_id, admin_id, admin_name, expires_at)
+     values (null, $1, $2, $3, now() + make_interval(secs => $4))
+     returning id, created_at, expires_at`,
+    [tech.id, user.id, user.name, RING_TTL_SECONDS]
+  );
+  await db.q(
+    `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound)
+     values ('ticket_ring', null, 'tech', $1, $2, $3, $4, $5)`,
+    [tech.id, `رنة من ${user.name}`, 'الإدارة بتدق عليك.', `/tech.html?ring=${ring.id}`, settings.sounds.tech]
+  );
+  push.notifyPending();
+  res.status(201).json({ ok: true, ring: { id: Number(ring.id), technician: tech.name } });
+}));
+
 router.post('/admin/technicians/:id/enter', wrap(async (req, res) => {
   const tech = await db.one('select id, name, active from technicians where id = $1', [req.params.id]);
   if (!tech) return res.status(404).json({ error: 'not_found' });
@@ -1008,7 +1031,7 @@ router.get('/tech/rings/pending', wrap(async (req, res) => {
     `select r.id, r.ticket_id, r.admin_name, r.created_at, r.expires_at,
             t.number, t.name, t.problem
        from ticket_rings r
-       join tickets t on t.id = r.ticket_id
+       left join tickets t on t.id = r.ticket_id
       where r.technician_id = $1
         and r.answered_at is null and r.dismissed_at is null and r.expires_at > now()
       order by r.id desc limit 1`,
@@ -1018,10 +1041,11 @@ router.get('/tech/rings/pending', wrap(async (req, res) => {
   res.json({
     ring: {
       id: Number(row.id),
-      ticketId: Number(row.ticket_id),
-      ticketNumber: row.number,
-      customerName: row.name,
-      problemLabel: domain.PROBLEM_LABEL[row.problem] || '',
+      // رنة من تاب الفريق مش مرتبطة ببلاغ، فبتبقى فاضية.
+      ticketId: row.ticket_id ? Number(row.ticket_id) : null,
+      ticketNumber: row.number || null,
+      customerName: row.name || null,
+      problemLabel: row.problem ? (domain.PROBLEM_LABEL[row.problem] || '') : '',
       adminName: row.admin_name || null,
       createdAt: row.created_at,
       expiresAt: row.expires_at,

@@ -72,9 +72,14 @@
     if (RING.info && Number(RING.info.id) === Number(info.id)) return;
     RING.info = info;
     $('ring-title').textContent = info.adminName ? `${info.adminName} بيدق عليك` : 'الإدارة بتدق عليك';
-    $('ring-sub').textContent = `بلاغ ${info.ticketNumber} · ${info.customerName}`
-      + (info.problemLabel ? ` · ${info.problemLabel}` : '');
-    $('ring-hint').textContent = 'دوس «رد» عشان تفتح البلاغ، والرنة بتقف لوحدها.';
+    // رنة من تاب «الفريق» مش مرتبطة ببلاغ: بنقولها صريحة بدل ما نعرض «بلاغ null».
+    const hasTicket = Boolean(info.ticketNumber);
+    $('ring-sub').textContent = hasTicket
+      ? `بلاغ ${info.ticketNumber} · ${info.customerName}` + (info.problemLabel ? ` · ${info.problemLabel}` : '')
+      : 'رنة من الإدارة، مش مرتبطة ببلاغ.';
+    $('ring-hint').textContent = hasTicket
+      ? 'دوس «رد» عشان تفتح البلاغ، والرنة بتقف لوحدها.'
+      : 'دوس «رد» عشان تقفل الرنة.';
     $('ring-view').hidden = false;
     document.body.classList.add('fa-ring-on');
     // الصوت لازم لمسة الأول على الآيفون؛ اللمسة اللي جابت الفني هنا بتكفي في العادة.
@@ -101,7 +106,7 @@
 
   $('ring-answer').addEventListener('click', () => {
     const info = ringClose('answer');
-    if (info) openTicket(info.ticketId);
+    if (info && info.ticketId) openTicket(info.ticketId);
   });
   $('ring-dismiss').addEventListener('click', () => { ringClose('dismiss'); });
   // أي لمسة على شاشة الرنة بتفتح الصوت لو المتصفح كان ممنّعه.

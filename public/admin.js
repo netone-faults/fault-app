@@ -853,7 +853,9 @@
         <p class="fa-hint" data-presence-hint="${t.id}">${esc(presenceHint(t.presence))}</p>
         <p class="fa-hint">شغال على ${esc(t.open_tickets)} بلاغ مفتوح</p>
         <div class="fa-row">
-          <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" data-enter="${t.id}">دخول كفني</button>
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" data-ring="${t.id}">رن للفني</button>
+          ${t.phone ? `<a class="fa-btn fa-btn-sm" href="tel:${esc(t.phone)}">اتصل بالفني</a>` : ''}
+          <button type="button" class="fa-btn fa-btn-sm" data-enter="${t.id}">دخول كفني</button>
           <button type="button" class="fa-btn fa-btn-sm" data-edit="${t.id}">تعديل</button>
           <button type="button" class="fa-btn fa-btn-sm" data-reset="${t.id}">باسورد جديد</button>
         </div>
@@ -901,6 +903,19 @@
           toast('مش قادر أدخل صفحة الفني.');
           btn.disabled = false;
         }
+      });
+    });
+    // رنة من تاب الفريق: نفس رنة البلاغ، بس من غير بلاغ.
+    box.querySelectorAll('[data-ring]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tech = state.technicians.find((t) => String(t.id) === btn.dataset.ring);
+        btn.disabled = true;
+        try {
+          await api(`/api/admin/technicians/${tech.id}/ring`, { method: 'POST' });
+          toast(`بيرن على ${tech.name} دلوقتي.`);
+        } catch (e) {
+          toast(e.status === 400 ? 'الفني متوقف، مش هيرن.' : 'مش قادر أرن على الفني.');
+        } finally { btn.disabled = false; }
       });
     });
     box.querySelectorAll('[data-edit]').forEach((btn) => {
