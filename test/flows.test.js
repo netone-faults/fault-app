@@ -1685,3 +1685,49 @@ test('الإعدادات: رسالة القفل ممكن تتقفل من غير 
     assert.equal(on.body.settings.notify_whatsapp_on_close, true);
   }
 });
+
+test('الشعار: بيترفع من الإعدادات، بيظهر لكل الصفحات، والفشل بيرجّع خطأ واضح', async () => {
+  const tiny = 'data:image/png;base64,' + Buffer.from('fake-png-bytes').toString('base64');
+  const saved = await call('/api/admin/settings', { method: 'PATCH', cookie: adminCookie, body: { logo: tiny } });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.settings.logo, tiny);
+  assert.equal((await call('/api/public/biz')).body.logo, tiny, 'الشعار بيظهر للعميل والفني والإدارة');
+
+  // نفس حجم الصور اللي بتطلع من الموبايل بعد التصغير (حوالي ١٠٠ كيلو)
+  const realSize = 'data:image/webp;base64,' + 'A'.repeat(100 * 1024);
+  const big = await call('/api/admin/settings', { method: 'PATCH', cookie: adminCookie, body: { logo: realSize } });
+  assert.equal(big.status, 200, 'صورة ١٠٠ كيلو بتتحفظ');
+  assert.equal((await call('/api/public/biz')).body.logo, realSize);
+
+  const notDataUrl = await call('/api/admin/settings', { method: 'PATCH', cookie: adminCookie, body: { logo: 'https://example.com/logo.png' } });
+  assert.equal(notDataUrl.status, 400);
+  assert.equal(notDataUrl.body.error, 'bad_logo');
+
+  const huge = 'data:image/png;base64,' + 'A'.repeat(400 * 1024);
+  const tooBig = await call('/api/admin/settings', { method: 'PATCH', cookie: adminCookie, body: { logo: huge } });
+  assert.equal(tooBig.status, 400);
+  assert.equal(tooBig.body.error, 'logo_too_big');
+  assert.equal((await call('/api/public/biz')).body.logo, realSize, 'الفشل مبيغيّرش الشعار اللي متسجل');
+
+  const cleared = await call('/api/admin/settings', { method: 'PATCH', cookie: adminCookie, body: { logo: null } });
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.body.settings.logo, null);
+  assert.equal((await call('/api/public/biz')).body.logo, null);
+
+  const anonymous = await call('/api/admin/settings', { method: 'PATCH', body: { logo: tiny } });
+  assert.equal(anonymous.status, 401, 'من غير دخول مفيش حفظ');
+});
+
+test('الترحيلات مش بتعلّق لو نسخة تانية ماسكة القفل', async () => {
+  const holder = await db.getPool().connect();
+  try {
+    await holder.query('select pg_advisory_lock(918273645)');
+    const startedAt = Date.now();
+    await db.migrate(() => {});
+    const took = Date.now() - startedAt;
+    assert.ok(took < 5000, `migrate() خلص في ${took}ms بدل ما يستنى القفل للأبد`);
+  } finally {
+    await holder.query('select pg_advisory_unlock(918273645)').catch(() => {});
+    holder.release();
+  }
+});

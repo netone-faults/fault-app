@@ -35,6 +35,9 @@ function getPool() {
     keepAlive: true,
     connectionTimeoutMillis: Number(process.env.PGCONNECT_TIMEOUT_MS || 15000),
     idleTimeoutMillis: 30000,
+    // أي استعلام بيقف أكتر من كده بيفشل بخطأ واضح بدل ما الطلب يفضل معلّق للأبد.
+    statement_timeout: Number(process.env.PG_STATEMENT_TIMEOUT_MS || 30000),
+    query_timeout: Number(process.env.PG_QUERY_TIMEOUT_MS || 35000),
   });
   pool.on('error', (err) => console.error('[db] pool error', err.message));
   return pool;
@@ -73,13 +76,44 @@ async function migrate(log = console.log) {
   const dir = path.join(__dirname, 'migrations');
   const files = fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
   const client = await getPool().connect();
+  let locked = false;
   try {
-    await client.query('select pg_advisory_lock(918273645)');
-    await client.query(`create table if not exists schema_migrations (
-      version text primary key,
-      applied_at timestamptz not null default now()
-    )`);
-    const done = new Set((await client.query('select version from schema_migrations')).rows.map((r) => r.version));
+    try {
+      await client.query(`create table if not exists schema_migrations (
+        version text primary key,
+        applied_at timestamptz not null default now()
+      )`);
+    } catch (err) {
+      // نسختين بيعملوا الجدول في نفس اللحظة: واحدة بتنجح والتانية بتاخد خطأ.
+      if (!/already exists|duplicate key/i.test(err.message)) throw err;
+    }
+    const applied = async () => new Set(
+      (await client.query('select version from schema_migrations')).rows.map((r) => r.version)
+    );
+    const pending = (done) => files.filter((f) => !done.has(f));
+
+    // المسار السريع (وده اللي بيحصل في كل طلب عادي): كل الترحيلات متطبقة خلاص،
+    // فمش محتاجين القفل خالص. زمان كان القفل بيتاخد في كل مرة، ولو نسخة سيرفر
+    // علقت وهي ماسكة القفل (نسخة Vercel مجمّدة مثلًا) كل النسخ الجديدة كانت
+    // بتستنى للأبد على أول طلب — وده كان بيخلي الطلب يفضل معلّق من غير أي رد.
+    if (!pending(await applied()).length) return;
+
+    // فيه ترحيلات لسه: بنحاول ناخد القفل بمحاولات محدودة بدل ما نستنى بلا نهاية.
+    for (let i = 0; i < 20 && !locked; i += 1) {
+      const r = await client.query('select pg_try_advisory_lock(918273645) as ok');
+      locked = Boolean(r.rows[0] && r.rows[0].ok);
+      if (!locked) await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+
+    const done = await applied();
+    if (!pending(done).length) {
+      if (!locked) log('[migrate] الترحيلات اتطبقت من نسخة تانية، مفيش حاجة نعملها');
+      return;
+    }
+    if (!locked) {
+      throw new Error('migration lock busy — فيه نسخة تانية بتطبق الترحيلات');
+    }
+
     for (const file of files) {
       if (done.has(file)) continue;
       const sql = fs.readFileSync(path.join(dir, file), 'utf8');
@@ -95,7 +129,9 @@ async function migrate(log = console.log) {
       }
     }
   } finally {
-    try { await client.query('select pg_advisory_unlock(918273645)'); } catch (_) { /* ignore */ }
+    if (locked) {
+      try { await client.query('select pg_advisory_unlock(918273645)'); } catch (_) { /* ignore */ }
+    }
     client.release();
   }
 }

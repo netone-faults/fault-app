@@ -126,8 +126,11 @@
 
   // ================= الشعار =================
   var LOGO_KEY = 'fa-logo';
-  var MAX_SIDE = 512;        // أقصى طول للضلع بعد التصغير
-  var MAX_CHARS = 380 * 1024; // أقصى حجم للصورة بعد الترميز
+  var MAX_SIDE = 256;         // أقصى طول للضلع بعد التصغير (الشعار في الهيدر 46px)
+  var MAX_CHARS = 32 * 1024;  // الهدف: صورة صغيرة ترفع بسرعة على نت الموبايل
+  var HARD_MAX_CHARS = 380 * 1024; // نفس حد السيرفر، لو التصغير مش كفاية
+  var SAVE_TIMEOUT_MS = 20000; // أقصى وقت للمحاولة الواحدة قبل ما نقول إنها فشلت
+  var SAVE_TRIES = 2;          // محاولة + إعادة واحدة لو النت قطع
 
   function cachedLogo() {
     try { return localStorage.getItem(LOGO_KEY) || ''; } catch (e) { return ''; }
@@ -160,6 +163,9 @@
   }
 
   // ================= رفع الشعار (الإدارة) =================
+  // بنصغّر الصورة وبنرمّزها بأصغر صيغة تنفع (webp ثم jpeg ثم png) عشان الرفع
+  // على نت الموبايل يخلص بسرعة. الهدف ٣٢ كيلو، ولو مش عارفين نوصل له بنرجّع
+  // أصغر حاجة طلعت (السيرفر بيقبل لحد ٣٨٠ كيلو).
   function shrink(file) {
     return new Promise(function (resolve, reject) {
       var reader = new FileReader();
@@ -168,29 +174,60 @@
         var image = new Image();
         image.onerror = function () { reject(new Error('image_failed')); };
         image.onload = function () {
-          var scale = Math.min(1, MAX_SIDE / Math.max(image.width, image.height));
-          var w = Math.max(1, Math.round(image.width * scale));
-          var h = Math.max(1, Math.round(image.height * scale));
-          var canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          canvas.getContext('2d').drawImage(image, 0, 0, w, h);
-          var png = canvas.toDataURL('image/png');
-          if (png.length <= MAX_CHARS) { resolve(png); return; }
-          // PNG كبير: نفس الصورة JPEG على خلفية بيضا
-          var flat = document.createElement('canvas');
-          flat.width = w;
-          flat.height = h;
-          var ctx = flat.getContext('2d');
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, w, h);
-          ctx.drawImage(image, 0, 0, w, h);
-          resolve(flat.toDataURL('image/jpeg', 0.9));
+          try {
+            var srcW = image.width || image.naturalWidth || 1;
+            var srcH = image.height || image.naturalHeight || 1;
+            var scale = Math.min(1, MAX_SIDE / Math.max(srcW, srcH));
+            var w = Math.max(1, Math.round(srcW * scale));
+            var h = Math.max(1, Math.round(srcH * scale));
+            resolve(encode(image, w, h));
+          } catch (e) {
+            reject(new Error('encode_failed'));
+          }
         };
         image.src = String(reader.result);
       };
       reader.readAsDataURL(file);
     });
+  }
+
+  function draw(image, w, h, background) {
+    var canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    var ctx = canvas.getContext('2d');
+    if (background) {
+      ctx.fillStyle = background;
+      ctx.fillRect(0, 0, w, h);
+    }
+    ctx.drawImage(image, 0, 0, w, h);
+    return canvas;
+  }
+
+  function encode(image, w, h) {
+    var clear = draw(image, w, h, null);     // webp بيسيب الشفافية زي ما هي
+    var flat = draw(image, w, h, '#ffffff'); // jpeg ملهوش شفافية، فخلفية بيضا
+    var tries = [
+      [clear, 'image/webp', 0.85],
+      [clear, 'image/webp', 0.7],
+      [flat, 'image/jpeg', 0.85],
+      [flat, 'image/jpeg', 0.65],
+      [flat, 'image/jpeg', 0.5],
+      [clear, 'image/png', undefined],
+    ];
+    var smallest = '';
+    for (var i = 0; i < tries.length; i += 1) {
+      var url = '';
+      try {
+        url = tries[i][0].toDataURL(tries[i][1], tries[i][2]);
+      } catch (e) { continue; }
+      // المتصفح اللي مش بيعرف الصيغة بيرجّع png، فمش بنعتبرها نجحت
+      if (!url || url.indexOf('data:' + tries[i][1]) !== 0) continue;
+      if (!smallest || url.length < smallest.length) smallest = url;
+      if (url.length <= MAX_CHARS) return url;
+    }
+    if (smallest && smallest.length <= HARD_MAX_CHARS) return smallest;
+    throw new Error('too_big');
   }
 
   function initLogoPicker() {
@@ -219,31 +256,78 @@
       }
     }
 
+    // الرفع نفسه: مهلة محددة ومحاولة تانية، عشان الشاشة متفضلش على
+    // «بيتحفظ…» للأبد لو النت قطع أو السيرفر اتأخر (ده اللي حصل فعلًا).
+    function send(url) {
+      var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      var timer = null;
+      if (ctrl) timer = setTimeout(function () { ctrl.abort(); }, SAVE_TIMEOUT_MS);
+      var opts = {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ logo: url }),
+      };
+      if (ctrl) opts.signal = ctrl.signal;
+      return fetch('/api/admin/settings', opts).then(function (res) {
+        return res.json().then(function (data) {
+          return { ok: res.ok, status: res.status, data: data || {} };
+        }, function () {
+          return { ok: false, status: res.status, data: {} };
+        });
+      }).then(function (out) {
+        if (timer) clearTimeout(timer);
+        return out;
+      }, function (err) {
+        if (timer) clearTimeout(timer);
+        throw err;
+      });
+    }
+
+    function saveMessage(err) {
+      var code = (err && err.code) || '';
+      if (code === 'logo_too_big') return 'الصورة كبيرة أوي على السيرفر. جرّب صورة أصغر.';
+      if (code === 'bad_logo') return 'الصورة دي مش مقبولة. جرّب صورة PNG أو JPG.';
+      if (code === 'too_big') return 'الصورة كبيرة أوي. جرّب صورة أصغر.';
+      if (code === 'image_failed' || code === 'read_failed') return 'مش عارف أقرا الصورة دي. جرّب صورة تانية.';
+      if (err && err.name === 'AbortError') return 'الرفع اتأخر والنت قطع. جرّب تاني لما الشبكة تبقى أحسن.';
+      return 'مش عارف أحفظ الشعار دلوقتي. جرّب تاني.';
+    }
+
     function put(url) {
       if (busy) return;
       busy = true;
       error.hidden = true;
       state.textContent = 'بيتحفظ…';
-      fetch('/api/admin/settings', {
-        method: 'PATCH',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ logo: url }),
-      }).then(function (res) {
-        return res.json().then(function (data) { return { ok: res.ok, data: data }; }, function () { return { ok: false, data: {} }; });
-      }).then(function (out) {
+
+      function attempt(n) {
+        return send(url).then(function (out) {
+          if (out.ok) return out;
+          var err = new Error((out.data && out.data.error) || 'save_failed');
+          err.code = err.message;
+          err.status = out.status;
+          throw err;
+        }).catch(function (err) {
+          // النت اللي بيقطع أو السيرفر اللي بيرد 500: محاولة تانية على طول.
+          // لكن لو المحاولة نفسها اتأخرت لحد المهلة، إعادة تانية مش هتفيد،
+          // فبنقول للعميل على طول بدل ما نخليه يستنى ضعف الوقت.
+          var again = err.name !== 'AbortError' && (!err.status || err.status >= 500);
+          if (n < SAVE_TRIES && again) return attempt(n + 1);
+          throw err;
+        });
+      }
+
+      attempt(1).then(function (out) {
         busy = false;
-        if (!out.ok) throw new Error((out.data && out.data.error) || 'save_failed');
         saved = (out.data && out.data.settings && out.data.settings.logo) || '';
         cacheLogo(saved);
         applyLogo(saved);
         show(saved);
       }).catch(function (err) {
+        // فشل: الشعار القديم بيفضل زي ما هو، والرسالة بتقول إيه اللي حصل.
         busy = false;
         show(saved);
-        error.textContent = (err && err.message === 'logo_too_big')
-          ? 'الصورة كبيرة أوي. جرّب صورة أصغر.'
-          : 'مش عارف أحفظ الشعار دلوقتي. جرّب تاني.';
+        error.textContent = saveMessage(err);
         error.hidden = false;
       });
     }
@@ -262,9 +346,9 @@
       shrink(picked).then(function (dataUrl) {
         show(dataUrl);
         put(dataUrl);
-      }).catch(function () {
+      }).catch(function (err) {
         show(saved);
-        error.textContent = 'مش عارف أقرا الصورة دي. جرّب صورة تانية.';
+        error.textContent = saveMessage(err);
         error.hidden = false;
       }).then(function () { file.value = ''; });
     });

@@ -853,12 +853,20 @@ router.patch('/admin/settings', wrap(async (req, res) => {
   if (body.logo === null) {
     logo = await domain.saveLogo(null);
     logoChanged = true;
+    console.log('[logo] cleared');
   } else if (typeof body.logo === 'string') {
     const wanted = body.logo.trim();
     if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(wanted)) return bad(res, 'bad_logo');
     if (wanted.length > 400 * 1024) return bad(res, 'logo_too_big');
-    logo = await domain.saveLogo(wanted);
+    const startedAt = Date.now();
+    try {
+      logo = await domain.saveLogo(wanted);
+    } catch (err) {
+      console.error('[logo] save failed', err.message);
+      return res.status(500).json({ error: 'logo_save_failed' });
+    }
     logoChanged = true;
+    console.log(`[logo] saved ${wanted.length} chars in ${Date.now() - startedAt}ms`);
   }
   if (body.sounds && typeof body.sounds === 'object') {
     const allowed = { owner: ['alarm', 'siren', 'beeps'], tech: ['alarm', 'siren', 'beeps', 'tech', 'ping', 'pulse'], closed: ['chime', 'ding', 'soft'] };
