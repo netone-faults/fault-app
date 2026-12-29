@@ -1015,3 +1015,132 @@ test('الإعجاب بيبعت إشعار للطرف التاني زي الرد
   assert.equal(removed.status, 200);
   assert.equal(await count(), beforeRemove, 'شيل الإعجاب مبيبعتش إشعار');
 });
+
+// ============ حركة الفني على البلاغ ============
+test('الفني لما يفتح البلاغ أو يبدأ الشغل أو يقفله: الإدارة بتترن وسطر في المحادثة', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل حركة الفني', phone: '01055667788', line: '812', problem: 'slow' },
+  });
+  const number = created.body.number;
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === number);
+  await call(`/api/admin/tickets/${ticket.id}/assign`, {
+    method: 'POST', cookie: adminCookie, body: { technicianId: techIds.mahmoud },
+  });
+
+  const settings = await domain.getSettings();
+  const activity = () => db.many(
+    `select kind, target_role, target_id, sound from notifications
+      where ticket_id = $1 and kind in ('tech_opened','tech_working','tech_fixed') order by id asc`,
+    [ticket.id]
+  );
+
+  // فتح البلاغ — مرة واحدة بس لكل فني
+  const opened = await call(`/api/tech/tickets/${ticket.id}/open`, { method: 'POST', cookie: techCookies.mahmoud });
+  assert.equal(opened.status, 201);
+  const again = await call(`/api/tech/tickets/${ticket.id}/open`, { method: 'POST', cookie: techCookies.mahmoud });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.already, true, 'إعادة فتح البلاغ مش بترن الإدارة تاني');
+
+  // بدأ الشغل
+  const working = await call(`/api/tech/tickets/${ticket.id}/status`, {
+    method: 'POST', cookie: techCookies.mahmoud, body: { status: 'working' },
+  });
+  assert.equal(working.status, 200);
+
+  // قفل العطل
+  const fixed = await call(`/api/tech/tickets/${ticket.id}/status`, {
+    method: 'POST', cookie: techCookies.mahmoud, body: { status: 'fixed' },
+  });
+  assert.equal(fixed.status, 200);
+  assert.equal(fixed.body.ticket.status, 'fixed');
+
+  const rows = await activity();
+  assert.deepEqual(rows.map((r) => r.kind), ['tech_opened', 'tech_working', 'tech_fixed'], 'تلات إشعارات بالترتيب');
+  assert.ok(rows.every((r) => r.target_role === 'admin'), 'الإدارة بس اللي بتترن');
+  assert.ok(rows.every((r) => r.sound === settings.sounds.owner), 'نفس رنة البلاغ الجديد');
+
+  // مفيش إشعار تاني للإدارة على القفل (مترنش مرتين)
+  const closed = Number((await db.one(
+    `select count(*)::int as n from notifications where kind = 'ticket_closed' and ticket_id = $1`, [ticket.id]
+  )).n);
+  assert.equal(closed, 0, 'قفل الفني بيتبعت له إشعار واحد بس');
+
+  // العميل مش بيترن على حركة الفني
+  const toCustomer = Number((await db.one(
+    `select count(*)::int as n from notifications where target_role = 'customer' and ticket_id = $1`, [ticket.id]
+  )).n);
+  assert.equal(toCustomer, 0, 'العميل مش بيترن على حركة الفني');
+
+  // وكل حركة ليها سطر في المحادثة باسم الفني
+  const detail = await call(`/api/admin/tickets/${ticket.id}`, { cookie: adminCookie });
+  const lines = detail.body.ticket.messages.filter((m) => m.authorType === 'system' && m.authorName === 'محمود عبد الله');
+  assert.equal(lines.length, 3, 'تلات سطور في المحادثة');
+  assert.ok(lines.every((m) => m.authorName === 'محمود عبد الله'), 'السطر باسم الفني');
+  assert.ok(lines[0].body.includes('فتح البلاغ'));
+  assert.ok(lines[1].body.includes('بدأ الشغل'));
+  assert.ok(lines[2].body.includes('قفل البلاغ'));
+
+  // والعميل بيشوف التحديثات في متابعة بلاغه
+  const publicView = await call(`/api/public/tickets/${number}`);
+  assert.ok(publicView.body.ticket.messages.some((m) => m.body.includes('بدأ الشغل')), 'العميل بيشوف إن الشغل بدأ');
+});
+
+// ============ المحادثة بترن اللي بيستقبلها ============
+test('رسالة في المحادثة بترن اللي بيستقبلها: الإدارة والفني والعميل', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل المحادثة', phone: '01077665544', line: '913', problem: 'router' },
+  });
+  const number = created.body.number;
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === number);
+  await call(`/api/admin/tickets/${ticket.id}/assign`, {
+    method: 'POST', cookie: adminCookie, body: { technicianId: techIds.mahmoud },
+  });
+
+  const settings = await domain.getSettings();
+  const rows = () => db.many(
+    `select kind, target_role, target_id, sound from notifications
+      where ticket_id = $1 and kind in ('staff_message','ticket_reply','customer_message') order by id asc`,
+    [ticket.id]
+  );
+
+  // الإدارة بتبعت رسالة → الفني والعميل بيترنوا
+  const adminSent = await call(`/api/admin/tickets/${ticket.id}/messages`, {
+    method: 'POST', cookie: adminCookie, body: { body: 'الفني هيمر عليك النهاردة' },
+  });
+  assert.equal(adminSent.status, 201);
+  let list1 = await rows();
+  const toTech = list1.find((r) => r.kind === 'staff_message');
+  assert.ok(toTech, 'رسالة الإدارة لازم تعمل إشعار للفني');
+  assert.equal(toTech.target_role, 'tech');
+  assert.equal(Number(toTech.target_id), techIds.mahmoud);
+  assert.equal(toTech.sound, settings.sounds.tech, 'الفني بيترن بصوته');
+  const toCustomer1 = list1.find((r) => r.kind === 'ticket_reply');
+  assert.ok(toCustomer1, 'العميل بيترن على رد الشغل');
+  assert.equal(toCustomer1.target_role, 'customer');
+  assert.equal(toCustomer1.sound, settings.sounds.owner, 'العميل بيترن بصوت التنبيه');
+
+  // الفني بيبعت رسالة → الإدارة والعميل بيترنوا
+  const techSent = await call(`/api/tech/tickets/${ticket.id}/messages`, {
+    method: 'POST', cookie: techCookies.mahmoud, body: { body: 'انا في الطريق' },
+  });
+  assert.equal(techSent.status, 201);
+  const list2 = await rows();
+  const techMsgRows = list2.slice(list1.length);
+  const toAdmin = techMsgRows.find((r) => r.kind === 'staff_message');
+  assert.ok(toAdmin, 'رسالة الفني لازم تعمل إشعار للإدارة');
+  assert.equal(toAdmin.target_role, 'admin');
+  assert.equal(toAdmin.sound, settings.sounds.owner, 'الإدارة بترن بصوتها');
+  assert.ok(techMsgRows.some((r) => r.kind === 'ticket_reply' && r.target_role === 'customer' && r.sound === settings.sounds.owner));
+
+  // العميل بيرد من صفحة المتابعة → الإدارة والفني بيترنوا
+  const custSent = await call(`/api/public/tickets/${number}/messages`, {
+    method: 'POST', body: { body: 'مستنيك' },
+  });
+  assert.equal(custSent.status, 201);
+  const list3 = await rows();
+  const custMsgRows = list3.slice(list2.length);
+  assert.ok(custMsgRows.some((r) => r.kind === 'customer_message' && r.target_role === 'admin' && r.sound === settings.sounds.owner));
+  assert.ok(custMsgRows.some((r) => r.kind === 'customer_message' && r.target_role === 'tech' && Number(r.target_id) === techIds.mahmoud));
+});

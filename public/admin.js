@@ -17,6 +17,9 @@
   };
 
   // ---------------- الدخول ----------------
+  // الإشعارات اللي بترن جوه التطبيق وهو مفتوح.
+  const ALARM_KINDS = { new_ticket: true, tech_opened: true, tech_working: true, tech_fixed: true, staff_message: true };
+
   async function boot() {
     setRing(state.ring, true);
     try {
@@ -81,7 +84,8 @@
           renderPushState().catch(() => {});
           toast('الإشعار وصل ✓');
         }
-        if (payload.kind === 'new_ticket' && state.ring) FA.play((state.settings && state.settings.sounds.owner) || 'alarm');
+        // البلاغ الجديد وحركة الفني على البلاغ (فتح/بدأ الشغل/قفل) بترن بنفس صوت الإدارة.
+        if (ALARM_KINDS[payload.kind] && state.ring) FA.play((state.settings && state.settings.sounds.owner) || 'alarm');
         loadTickets(true);
         loadInbox(true);
       }

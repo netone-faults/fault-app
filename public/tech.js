@@ -356,6 +356,9 @@
       renderDetail(data.ticket);
       startLive(data.ticket);
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      // الإدارة تعرف إن الفني فتح البلاغ (إشعار برنة + سطر في المحادثة).
+      // السيرفر بيبعتها مرة واحدة بس لكل فني، فإعادة الفتح مش بترن تاني.
+      api(`/api/tech/tickets/${id}/open`, { method: 'POST' }).catch(() => {});
     } catch (e) { toast('مش قادر أفتح البلاغ.'); }
   }
 
@@ -423,7 +426,11 @@
         if (status === 'fixed' && !window.confirm('أكيد قفلت العطل؟')) return;
         try {
           const data = await api(`/api/tech/tickets/${ticket.id}/status`, { method: 'POST', body: { status } });
+          // رد الحالة مش فيه الرسايل، فبنحافظ على المحادثة اللي على الشاشة
+          // (والسطر الجديد بتاع الحالة بيوصل مع الاستطلاع).
+          const messages = (state.detail && state.detail.messages) || [];
           state.detail = data.ticket;
+          state.detail.messages = messages;
           renderDetail(data.ticket);
           toast(status === 'fixed' ? 'البلاغ اتقفل. العميل هيتبلغ لو الواتساب متظبط.' : 'تمام، الحالة بقت جاري العمل.');
         } catch (e) { toast('مش قادر أغيّر الحالة.'); }

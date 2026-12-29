@@ -286,6 +286,31 @@ async function notifyReaction({ ticket, role, actorName, emoji, result }) {
   return rows.length;
 }
 
+// ================= المحادثة بترن اللي بيستقبلها =================
+// أي رسالة في خيط البلاغ بترن اللي بيستقبلها: رسالة الفني بترن الإدارة، ورسالة
+// الإدارة بترن الفني المسؤول. العميل بيتسجل له إشعار في الراوت نفسه (مع رد
+// الإدارة ورد الفني). الصوت هو نفس صوت التنبيه اللي كل دور متعوّد عليه.
+async function notifyStaffChat({ ticket, from, authorName, body }) {
+  const settings = await domain.getSettings();
+  const who = String(authorName || '').trim() || 'الشغل';
+  const rows = [];
+  if (from !== 'admin') {
+    rows.push({ role: 'admin', id: null, url: `/admin.html?t=${ticket.number}`, sound: settings.sounds.owner });
+  }
+  if (from !== 'tech' && ticket.technician_id) {
+    rows.push({ role: 'tech', id: ticket.technician_id, url: `/tech.html?t=${ticket.number}`, sound: settings.sounds.tech });
+  }
+  for (const row of rows) {
+    await db.q(
+      `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound)
+       values ('staff_message', $1, $2, $3, $4, $5, $6, $7)`,
+      [ticket.id, row.role, row.id, `رسالة من ${who} · بلاغ ${ticket.number}`,
+        String(body || '').slice(0, 140), row.url, row.sound]
+    );
+  }
+  return rows.length;
+}
+
 // تفاعل العميل على رسالة في بلاغه (واحد لكل عميل على كل رسالة).
 router.post('/public/tickets/:number/messages/:messageId/react', wrap(async (req, res) => {
   const ip = clientIp(req);
@@ -355,12 +380,15 @@ router.post('/admin/tickets/:id/messages', wrap(async (req, res) => {
     replyToId: Number(req.body?.replyToId) || null,
   });
 
-  // العميل بيترن على موبايله هو كمان (حتى لو الصفحة مقفولة).
+  // العميل بيترن على موبايله هو كمان (حتى لو الصفحة مقفولة)، بنفس صوت التنبيه.
+  const settings = await domain.getSettings();
   await db.q(
     `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound)
-     values ('ticket_reply', $1, 'customer', $1, $2, $3, $4, 'chime')`,
-    [ticket.id, `رد جديد على بلاغ ${ticket.number}`, body.slice(0, 140), `/?n=${ticket.number}#track`]
+     values ('ticket_reply', $1, 'customer', $1, $2, $3, $4, $5)`,
+    [ticket.id, `رد جديد على بلاغ ${ticket.number}`, body.slice(0, 140), `/?n=${ticket.number}#track`, settings.sounds.owner]
   );
+  // والفني المسؤول عن البلاغ بيترن هو كمان إن الإدارة ردت.
+  await notifyStaffChat({ ticket, from: 'admin', authorName: user.name, body });
   push.notifyPending();
 
   const messages = await domain.listMessages(ticket.id);
@@ -616,6 +644,67 @@ async function techTicket(req, res) {
   return { user, data };
 }
 
+// ================= حركة الفني على البلاغ =================
+// الفني لما يفتح البلاغ أو يبدأ الشغل أو يقفله: الإدارة بتترن زي البلاغ الجديد بالظبط
+// (نفس مسار إشعارات الرسايل، فالإشعار بيتبعت بعد الرد في نفس اللحظة)، وكمان بيتسجل
+// سطر في محادثة البلاغ باسم الفني عشان يبان في الخيط مش في الإشعار بس.
+// العميل مالوش فيه: مفيش إشعار بيتبعتله، والسطر بيوصله في المحادثة كتحديث على بلاغه.
+const TECH_ACTIVITY = {
+  opened: {
+    kind: 'tech_opened',
+    title: (name, ticket) => `الفني ${name} فتح البلاغ · بلاغ ${ticket.number}`,
+    line: (name) => `الفني ${name} فتح البلاغ.`,
+  },
+  working: {
+    kind: 'tech_working',
+    title: (name, ticket) => `الفني ${name} بدأ الشغل · بلاغ ${ticket.number}`,
+    line: (name) => `الفني ${name} بدأ الشغل على البلاغ.`,
+  },
+  fixed: {
+    kind: 'tech_fixed',
+    title: (name, ticket) => `الفني ${name} قفل البلاغ · بلاغ ${ticket.number}`,
+    line: (name) => `الفني ${name} خلّص الشغل وقفل البلاغ — تم الإصلاح.`,
+  },
+};
+
+async function notifyTechActivity({ ticket, action, actorName }) {
+  const spec = TECH_ACTIVITY[action];
+  if (!spec) return;
+  const name = String(actorName || '').trim() || 'الفني';
+  const settings = await domain.getSettings();
+  const label = domain.PROBLEM_LABEL[ticket.problem] || '';
+  await db.q(
+    `insert into notifications (kind, ticket_id, target_role, title, body, url, sound)
+     values ($1, $2, 'admin', $3, $4, $5, $6)`,
+    [spec.kind, ticket.id, spec.title(name, ticket), [ticket.name, label].filter(Boolean).join(' · '),
+      `/admin.html?t=${ticket.number}`, settings.sounds.owner]
+  );
+  // سطر في المحادثة: author_type system عشان ميتحسبش رد من حد، والاسم اسم الفني.
+  await domain.addMessage(ticket.id, {
+    direction: 'out', channel: 'app', authorType: 'system', authorName: name, body: spec.line(name),
+  });
+  push.notifyPending();
+}
+
+// الفني فتح البلاغ → الإدارة تعرف. مرة واحدة لكل فني على كل بلاغ،
+// عشان لو قفل الصفحة وفتحها تاني الإدارة مترنش كل شوية.
+// العلامة هي سطر المحادثة نفسه، مش حدث في السجل، فمفيش حاجة جديدة في قاعدة البيانات.
+router.post('/tech/tickets/:id/open', wrap(async (req, res) => {
+  const ctx = await techTicket(req, res);
+  if (!ctx) return;
+  const ticket = ctx.data.ticket;
+  const name = String(ctx.user.name || '').trim() || 'الفني';
+  const line = TECH_ACTIVITY.opened.line(name);
+  const seen = await db.one(
+    `select id from ticket_messages
+      where ticket_id = $1 and author_type = 'system' and author_name = $2 and body = $3 limit 1`,
+    [ticket.id, name, line]
+  );
+  if (seen) return res.json({ ok: true, already: true });
+  await notifyTechActivity({ ticket, action: 'opened', actorName: name });
+  res.status(201).json({ ok: true });
+}));
+
 router.get('/tech/tickets/:id/messages', wrap(async (req, res) => {
   const ctx = await techTicket(req, res);
   if (!ctx) return;
@@ -643,12 +732,14 @@ router.post('/tech/tickets/:id/messages', wrap(async (req, res) => {
     replyToId: Number(req.body?.replyToId) || null,
   });
 
-  // نفس الحكاية: الفني بيرد والعميل بيترن على موبايله.
+  // نفس الحكاية: الفني بيرد والعميل بيترن على موبايله، والإدارة بتترن إن الفني رد.
+  const settings = await domain.getSettings();
   await db.q(
     `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound)
-     values ('ticket_reply', $1, 'customer', $1, $2, $3, $4, 'chime')`,
-    [ticket.id, `رد جديد على بلاغ ${ticket.number}`, body.slice(0, 140), `/?n=${ticket.number}#track`]
+     values ('ticket_reply', $1, 'customer', $1, $2, $3, $4, $5)`,
+    [ticket.id, `رد جديد على بلاغ ${ticket.number}`, body.slice(0, 140), `/?n=${ticket.number}#track`, settings.sounds.owner]
   );
+  await notifyStaffChat({ ticket, from: 'tech', authorName: ctx.user.name, body });
   push.notifyPending();
 
   const messages = await domain.listMessages(ticket.id);
@@ -684,10 +775,15 @@ router.post('/tech/tickets/:id/status', wrap(async (req, res) => {
   if (!ctx) return;
   const status = req.body?.status;
   if (!['working', 'fixed'].includes(status)) return bad(res, 'bad_status');
+  const before = ctx.data.ticket.status;
   const updated = await domain.changeStatus(ctx.data.ticket.id, status, {
     actorType: 'technician', actorId: ctx.user.id, actorName: ctx.user.name, note: req.body?.note || null,
   });
   if (status === 'fixed') wa.notifyFixed(updated).catch(() => {});
+  // الإدارة تترن لما الفني يبدأ الشغل أو يقفل البلاغ (وقفل البلاغ مبيتبعتش له إشعار تاني من changeStatus).
+  if (status !== before && TECH_ACTIVITY[status]) {
+    await notifyTechActivity({ ticket: updated, action: status, actorName: ctx.user.name });
+  }
   const data = await domain.ticketWithDetails(updated.id);
   res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
 }));

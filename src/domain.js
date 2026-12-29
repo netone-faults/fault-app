@@ -430,7 +430,9 @@ async function changeStatus(ticketId, status, { actorType, actorId, actorName, n
        values ($1, 'status', $2, $3, $4, $5, $6, $7)`,
       [ticketId, status, note, actorType, actorId || null, actorName || null, visible]
     );
-    if (status === 'fixed' && current.status !== 'fixed') {
+    // الفني لما يقفل البلاغ، إشعار الإدارة بيتبعت من مسار «حركة الفني» في routes.js
+    // (مع سطر في المحادثة)، عشان الإدارة تترن مرة واحدة مش مرتين.
+    if (status === 'fixed' && current.status !== 'fixed' && actorType !== 'technician') {
       await addNotification(client, {
         kind: 'ticket_closed',
         ticketId,
