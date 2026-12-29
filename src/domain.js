@@ -100,6 +100,124 @@ async function saveLogo(dataUrl) {
   return dataUrl;
 }
 
+// ===== حسابات الإدارة =====
+// الأدمن مش حساب واحد: كلهم بيدخلوا من نفس شاشة الدخول، وكلهم بيشوفوا نفس البلاغات
+// ونفس الإشعارات. اللي بيتغير بينهم هو الاسم والباسورد اللي بيدخلوا بيه.
+async function listAdmins() {
+  return db.many(
+    `select a.id, a.name, a.username, a.created_at,
+            (select count(*)::int from sessions s
+              where s.role = 'admin' and s.subject_id = a.id and s.expires_at > now()) as active_sessions
+       from admins a
+      order by a.id asc`
+  );
+}
+
+async function addAdmin({ name, username, passwordHash, createdBy = null }) {
+  const r = await db.q(
+    `insert into admins (name, username, password_hash, created_by) values ($1, $2, $3, $4)
+     returning id, name, username, created_at`,
+    [name, username, passwordHash, createdBy]
+  );
+  return r.rows[0];
+}
+
+// تعديل الاسم أو اسم الدخول أو الباسورد. أي حاجة مش مبعوتة بتفضل زي ما هي.
+async function updateAdmin(id, { name, username, passwordHash } = {}) {
+  const r = await db.q(
+    `update admins
+        set name = coalesce($2, name),
+            username = coalesce($3, username),
+            password_hash = coalesce($4, password_hash)
+      where id = $1
+      returning id, name, username, created_at`,
+    [id, name || null, username || null, passwordHash || null]
+  );
+  return r.rows[0] || null;
+}
+
+// إزالة أدمن: آخر أدمن في الشغل ميتشالش أبدًا (وبكده الأدمن الوحيد مش بيشيل نفسه).
+// معاه بيتمسح كل دخوله واشتراكات إشعاراته، وسجل حركته بيفضل باسمه.
+async function removeAdmin(id) {
+  return db.tx(async (client) => {
+    const rows = (await client.query('select id, name, username from admins order by id asc for update')).rows;
+    const target = rows.find((r) => Number(r.id) === Number(id));
+    if (!target) return { error: 'not_found' };
+    if (rows.length <= 1) return { error: 'last_admin' };
+    await client.query(`delete from sessions where role = 'admin' and subject_id = $1`, [target.id]);
+    await client.query(`delete from push_subscriptions where role = 'admin' and subject_id = $1`, [target.id]);
+    await client.query('delete from admins where id = $1', [target.id]);
+    return { removed: { id: Number(target.id), name: target.name, username: target.username }, remaining: rows.length - 1 };
+  });
+}
+
+// ===== سجل حركة الإدارة =====
+// كل حركة أدمن على بلاغ بتتسجل باسمه، عشان صاحب الشغل يعرف مين فتح ومين بعت ومين قفل.
+const ACTIVITY_LABEL = {
+  opened: 'فتح البلاغ',
+  assigned: 'بعت البلاغ لفني',
+  replied: 'رد على العميل',
+  status: 'غيّر الحالة',
+  closed: 'قفل البلاغ',
+  note: 'كتب ملاحظة داخلية',
+  edit: 'عدّل بيانات البلاغ',
+  admin_added: 'ضاف أدمن',
+  admin_removed: 'شال أدمن',
+};
+
+async function logActivity({ adminId = null, adminName, ticketId = null, ticketNumber = null, action, detail = null }) {
+  try {
+    await db.q(
+      `insert into admin_activity (admin_id, admin_name, ticket_id, ticket_number, action, detail)
+       values ($1, $2, $3, $4, $5, $6)`,
+      [adminId, adminName || 'أدمن', ticketId, ticketNumber, action, detail]
+    );
+  } catch (err) {
+    // السجل مش أهم من الحركة نفسها: لو فشل بنكمّل ونكتب في اللوج بس.
+    console.error('[activity] log failed', err.message);
+  }
+}
+
+// «فتح البلاغ» بيتكرر كتير (كل مرة يفتحه)، فبنكتبه مرة واحدة كل نص ساعة لكل أدمن.
+async function logOpened({ adminId, adminName, ticketId, ticketNumber, windowMinutes = 30 }) {
+  try {
+    await db.q(
+      `insert into admin_activity (admin_id, admin_name, ticket_id, ticket_number, action)
+       select $1, $2, $3, $4, 'opened'
+        where not exists (
+          select 1 from admin_activity
+           where admin_id = $1 and ticket_id = $3 and action = 'opened'
+             and created_at > now() - ($5 || ' minutes')::interval)`,
+      [adminId, adminName || 'أدمن', ticketId, ticketNumber, String(windowMinutes)]
+    );
+  } catch (err) {
+    console.error('[activity] open log failed', err.message);
+  }
+}
+
+async function listActivity({ limit = 50, ticketId = null } = {}) {
+  if (ticketId) {
+    return db.many(
+      `select * from admin_activity where ticket_id = $1 order by created_at asc, id asc limit $2`,
+      [ticketId, limit]
+    );
+  }
+  return db.many('select * from admin_activity order by created_at desc, id desc limit $1', [limit]);
+}
+
+function serializeActivity(rows = []) {
+  return rows.map((r) => ({
+    id: Number(r.id),
+    adminName: r.admin_name,
+    action: r.action,
+    label: ACTIVITY_LABEL[r.action] || r.action,
+    detail: r.detail || null,
+    ticketId: r.ticket_id ? Number(r.ticket_id) : null,
+    ticketNumber: r.ticket_number == null ? null : Number(r.ticket_number),
+    at: r.created_at,
+  }));
+}
+
 async function ensureCustomer(client, phone, name) {
   const intl = normalizePhone(phone);
   if (!intl) return null;
@@ -503,6 +621,8 @@ module.exports = {
   PROBLEM_LABEL, STATUS_LABEL, STATUS_ORDER, DEFAULT_SETTINGS,
   normalizePhone, isValidEgyptPhone, formatTime,
   getSettings, saveSettings, getLogo, saveLogo, ensureCustomer,
+  listAdmins, addAdmin, updateAdmin, removeAdmin,
+  ACTIVITY_LABEL, logActivity, logOpened, listActivity, serializeActivity,
   createTicket, addEvent, addAttachment, addNotification,
   getTicketByNumber, getTicketById, ticketWithDetails,
   addMessage, listMessages, markMessagesRead, serializeMessage,

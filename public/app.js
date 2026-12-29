@@ -535,9 +535,13 @@ window.FA = (function () {
 
   // محادثة البلاغ: رسايل العميل وردود الشغل في نفس الخيط.
   // perspective: business = انت الشغل، customer = انت العميل. رسايلك انت بتبقى في ناحية «out».
-  function chatThread(messages, { empty = 'لسه مفيش رسايل.', perspective = 'business', me = null } = {}) {
-    if (!messages || !messages.length) return `<p class="fa-chat-empty">${esc(empty)}</p>`;
-    return messages.map((m) => {
+  // activity: حركة الإدارة (فتح، إرسال لفني، رد، إقفال) — سطور صغيرة في مكانها بالوقت.
+  // بتيجي فاضية في صفحة العميل والفني، فشكلهم ما بيتغيرش.
+  function chatThread(messages, { empty = 'لسه مفيش رسايل.', perspective = 'business', me = null, activity = [] } = {}) {
+    const list = messages || [];
+    const acts = activity || [];
+    if (!list.length && !acts.length) return `<p class="fa-chat-empty">${esc(empty)}</p>`;
+    const bubble = (m) => {
       const mine = perspective === 'customer' ? m.direction === 'in' : m.direction === 'out';
       const who = m.authorName || (m.direction === 'in' ? 'العميل' : 'الشغل');
       const chan = m.channel === 'whatsapp' ? ' · واتساب' : m.channel === 'system' ? ' · رد تلقائي' : '';
@@ -557,7 +561,14 @@ window.FA = (function () {
           <button type="button" class="fa-reply" data-reply="${Number(m.id)}">رد</button>
         </div>
       </div>`;
-    }).join('');
+    };
+    const actLine = (a) => `<div class="fa-act" data-act="${Number(a.id) || 0}">
+      <span class="fa-act-name">${esc(a.adminName || 'أدمن')}</span> ${esc(a.label || '')}${a.detail ? ` · ${esc(a.detail)}` : ''} · ${esc(fmtTime(a.at))}
+    </div>`;
+    const items = list.map((m) => ({ at: Date.parse(m.at) || 0, rank: 1, html: bubble(m) }));
+    acts.forEach((a) => items.push({ at: Date.parse(a.at) || 0, rank: 0, html: actLine(a) }));
+    items.sort((x, y) => (x.at - y.at) || (x.rank - y.rank));
+    return items.map((item) => item.html).join('');
   }
 
   // التفاعلات بتيجي مع كل استطلاع كخريطة كاملة، فبنطبّقها على الرسايل اللي عندنا

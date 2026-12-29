@@ -363,6 +363,15 @@ body {
 .fa-react.is-on { background: var(--react-bg); border-color: var(--react-line); color: var(--react-fg); font-weight: 600; }
 .fa-reply-bar { background: var(--brand-soft); color: var(--brand); }
 
+/* حركة الإدارة في المحادثة — سطر صغير في نص الخيط بين الرسايل */
+.fa-act {
+  align-self: center; max-width: 100%; margin: 2px 0; padding: 5px 12px;
+  border: 1px solid var(--ds-hairline); border-radius: 999px;
+  background: var(--brand-wash); color: var(--ds-ink-2);
+  font-size: 12px; line-height: 18px; text-align: center;
+}
+.fa-act-name { font-weight: 700; color: var(--brand); }
+
 /* التايم لاين */
 .fa-tl-item::before { background: var(--brand-2); }
 .fa-tl-status { color: var(--brand); }

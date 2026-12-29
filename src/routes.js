@@ -355,11 +355,19 @@ router.get('/admin/tickets', wrap(async (req, res) => {
 }));
 
 router.get('/admin/tickets/:id', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
   const data = await domain.ticketWithDetails(req.params.id);
   if (!data) return res.status(404).json({ error: 'not_found' });
   const messages = await domain.listMessages(data.ticket.id);
   await domain.markMessagesRead(data.ticket.id, 'business');
-  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, messages) });
+  // «فتح البلاغ» بيتسجل في سجل الإدارة عشان صاحب الشغل يعرف مين فتحه.
+  await domain.logOpened({
+    adminId: user.id, adminName: user.name, ticketId: data.ticket.id, ticketNumber: data.ticket.number,
+  });
+  res.json({
+    ticket: domain.serializeTicket(data.ticket, data.events, data.technician, messages),
+    activity: domain.serializeActivity(await domain.listActivity({ ticketId: data.ticket.id })),
+  });
 }));
 
 // رد الإدارة على العميل من المحادثة. بيتبعت على واتساب لو متظبط، وأي حال بيتسجل في المحادثة.
@@ -378,6 +386,10 @@ router.post('/admin/tickets/:id/messages', wrap(async (req, res) => {
     direction: 'out', channel, authorType: user.role === 'tech' ? 'technician' : 'admin',
     authorName: user.name, body, waMessageId: sent && sent.id ? sent.id : null,
     replyToId: Number(req.body?.replyToId) || null,
+  });
+  await domain.logActivity({
+    adminId: user.id, adminName: user.name, ticketId: ticket.id, ticketNumber: ticket.number,
+    action: 'replied', detail: body.slice(0, 90),
   });
 
   // العميل بيترن على موبايله هو كمان (حتى لو الصفحة مقفولة)، بنفس صوت التنبيه.
@@ -414,6 +426,11 @@ router.patch('/admin/tickets/:id', wrap(async (req, res) => {
     'update tickets set problem = $2, line_no = $3, name = $4, note = $5, updated_at = now() where id = $1',
     [ticket.id, next.problem, next.line_no, next.name, next.note]
   );
+  const editor = await auth.currentUser(req);
+  await domain.logActivity({
+    adminId: editor.id, adminName: editor.name, ticketId: ticket.id, ticketNumber: ticket.number,
+    action: 'edit', detail: 'عدّل بيانات البلاغ',
+  });
   const data = await domain.ticketWithDetails(ticket.id);
   res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
 }));
@@ -424,6 +441,10 @@ router.post('/admin/tickets/:id/assign', wrap(async (req, res) => {
     actorId: user.id, actorName: user.name,
   });
   if (result.error) return res.status(400).json({ error: result.error });
+  await domain.logActivity({
+    adminId: user.id, adminName: user.name, ticketId: result.ticket.id, ticketNumber: result.ticket.number,
+    action: 'assigned', detail: result.technician.name,
+  });
   wa.notifyAssigned(result.ticket, result.technician).catch(() => {});
   const data = await domain.ticketWithDetails(result.ticket.id);
   res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
@@ -437,6 +458,11 @@ router.post('/admin/tickets/:id/status', wrap(async (req, res) => {
     actorType: 'admin', actorId: user.id, actorName: user.name, note: req.body?.note || null,
   });
   if (!updated) return res.status(404).json({ error: 'not_found' });
+  await domain.logActivity({
+    adminId: user.id, adminName: user.name, ticketId: updated.id, ticketNumber: updated.number,
+    action: status === 'fixed' ? 'closed' : 'status',
+    detail: domain.STATUS_LABEL[status] || status,
+  });
   if (status === 'fixed') wa.notifyFixed(updated).catch(() => {});
   const data = await domain.ticketWithDetails(updated.id);
   res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
@@ -449,6 +475,13 @@ router.post('/admin/tickets/:id/note', wrap(async (req, res) => {
   await domain.addEvent(req.params.id, {
     type: 'note', body, actorType: 'admin', actorId: user.id, actorName: user.name, visible: false,
   });
+  const noted = await domain.getTicketById(req.params.id);
+  if (noted) {
+    await domain.logActivity({
+      adminId: user.id, adminName: user.name, ticketId: noted.id, ticketNumber: noted.number,
+      action: 'note', detail: body.slice(0, 90),
+    });
+  }
   const data = await domain.ticketWithDetails(req.params.id);
   if (!data) return res.status(404).json({ error: 'not_found' });
   res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician) });
@@ -466,7 +499,10 @@ router.get('/admin/tickets/:id/messages', wrap(async (req, res) => {
   const messages = await domain.listMessages(ticket.id, { after: afterId(req) });
   if (messages.length) await domain.markMessagesRead(ticket.id, 'business');
   const reactions = domain.serializeReactions(await domain.listReactions(ticket.id));
-  res.json({ messages: messages.map(domain.serializeMessage), reactions });
+  // حركة الإدارة بتتبعت مع الاستطلاع كمان، عشان لو أدمن تاني اشتغل على البلاغ
+  // وهي مفتوحة عندك، تشوفها من غير ما تعمل تحديث.
+  const activity = domain.serializeActivity(await domain.listActivity({ ticketId: ticket.id }));
+  res.json({ messages: messages.map(domain.serializeMessage), reactions, activity });
 }));
 
 router.post('/admin/tickets/:id/messages/:messageId/react', wrap(async (req, res) => {
@@ -544,6 +580,94 @@ router.patch('/admin/technicians/:id', wrap(async (req, res) => {
     if (err.code === '23505') return res.status(409).json({ error: 'username_taken' });
     throw err;
   }
+}));
+
+// ---- حسابات الإدارة ----
+// أكتر من أدمن: كلهم بيدخلوا من نفس الشاشة، وكلهم بيشوفوا نفس البلاغات ونفس الإشعارات.
+// اسم الدخول اختياري: لو مش مبعوت، الأدمن بيدخل باسمه زي ما هو مكتوب.
+function adminShape(row, meId) {
+  return {
+    id: Number(row.id),
+    name: row.name,
+    username: row.username,
+    createdAt: row.created_at,
+    activeSessions: Number(row.active_sessions || 0),
+    isMe: Number(row.id) === Number(meId),
+  };
+}
+
+router.get('/admin/admins', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const admins = await domain.listAdmins();
+  res.json({ admins: admins.map((row) => adminShape(row, user.id)) });
+}));
+
+router.post('/admin/admins', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const name = String(req.body?.name || '').trim().slice(0, 60);
+  const username = String(req.body?.username || '').trim().slice(0, 60) || name;
+  const password = String(req.body?.password || '');
+  if (!name) return bad(res, 'missing_name');
+  if (!username) return bad(res, 'missing_username');
+  if (password.length < 6) return bad(res, 'weak_password');
+  try {
+    const row = await domain.addAdmin({
+      name, username, passwordHash: auth.hashPassword(password), createdBy: user.id,
+    });
+    await domain.logActivity({
+      adminId: user.id, adminName: user.name, action: 'admin_added', detail: `${name} (${username})`,
+    });
+    res.status(201).json({ admin: adminShape(row, user.id) });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'username_taken' });
+    throw err;
+  }
+}));
+
+// تعديل الاسم أو اسم الدخول أو الباسورد (باسورد جديد لأي أدمن، أو لنفسك).
+router.patch('/admin/admins/:id', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const current = await db.one('select * from admins where id = $1', [Number(req.params.id)]);
+  if (!current) return res.status(404).json({ error: 'not_found' });
+  const name = typeof req.body?.name === 'string' && req.body.name.trim() ? req.body.name.trim().slice(0, 60) : null;
+  const username = typeof req.body?.username === 'string' && req.body.username.trim() ? req.body.username.trim().slice(0, 60) : null;
+  const password = String(req.body?.password || '');
+  if (password && password.length < 6) return bad(res, 'weak_password');
+  try {
+    const row = await domain.updateAdmin(current.id, {
+      name, username, passwordHash: password.length >= 6 ? auth.hashPassword(password) : null,
+    });
+    // باسورد جديد لأدمن تاني بيقفل دخوله على الأجهزة القديمة.
+    if (password.length >= 6 && Number(current.id) !== Number(user.id)) {
+      await db.q('delete from sessions where role = $1 and subject_id = $2', ['admin', current.id]);
+    }
+    res.json({ admin: adminShape(row, user.id) });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'username_taken' });
+    throw err;
+  }
+}));
+
+// إزالة أدمن. آخر أدمن في الشغل ميتشالش (وبالتالي الأدمن الوحيد مش بيقدر يشيل نفسه).
+router.delete('/admin/admins/:id', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const result = await domain.removeAdmin(Number(req.params.id));
+  if (result.error === 'not_found') return res.status(404).json({ error: 'not_found' });
+  if (result.error === 'last_admin') return res.status(409).json({ error: 'last_admin' });
+  await domain.logActivity({
+    adminId: user.id, adminName: user.name, action: 'admin_removed',
+    detail: `${result.removed.name} (${result.removed.username})`,
+  });
+  const self = Number(result.removed.id) === Number(user.id);
+  if (self) res.clearCookie(auth.SESSION_COOKIE, { path: '/' });
+  res.json({ ok: true, self });
+}));
+
+// سجل حركة الإدارة — اللي بيظهر في الإعدادات، ومين عمل إيه على أي بلاغ.
+router.get('/admin/activity', wrap(async (req, res) => {
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+  const rows = await domain.listActivity({ limit });
+  res.json({ activity: domain.serializeActivity(rows) });
 }));
 
 // ---- رسايل تانية: واتساب مش أعطال ----

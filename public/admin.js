@@ -11,7 +11,7 @@
 
   const state = {
     user: null, tickets: [], stats: null, filter: 'all', technicians: [],
-    settings: null, detail: null, inbox: [], thread: null,
+    admins: [], activity: [], settings: null, detail: null, inbox: [], thread: null,
     seen: new Set(), seeded: false, ring: localStorage.getItem('fa-ring') !== 'off',
     alertTicket: null, timer: null, live: null,
   };
@@ -194,6 +194,7 @@
     try {
       const data = await api(`/api/admin/tickets/${id}`);
       state.detail = data.ticket;
+      state.detail.activity = data.activity || [];
       $('tab-tickets').hidden = true;
       $('tab-inbox').hidden = true;
       $('tab-thread').hidden = true;
@@ -222,8 +223,7 @@
       onNew: (fresh) => {
         if (!state.detail || state.detail.id !== ticket.id) return;
         state.detail.messages = [...(state.detail.messages || []), ...fresh];
-        const box = $('d-chat');
-        if (box) box.innerHTML = chatThread(state.detail.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() });
+        paintChat();
         const inbound = fresh.filter((m) => m.direction === 'in');
         if (inbound.length) {
           if (state.ring) FA.play((state.settings && state.settings.sounds.owner) || 'alarm');
@@ -233,10 +233,15 @@
       },
       onSync: (data) => {
         if (!state.detail || state.detail.id !== ticket.id) return;
-        if (FA.applyReactions(state.detail.messages, data.reactions)) {
-          const box = $('d-chat');
-          if (box) box.innerHTML = chatThread(state.detail.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() });
+        let changed = false;
+        // حركة الإدارة بتيجي مع كل استطلاع، فلو أدمن تاني اشتغل على البلاغ بتظهر على طول.
+        if (Array.isArray(data.activity)) {
+          const before = (state.detail.activity || []).map((a) => a.id).join(',');
+          const after = data.activity.map((a) => a.id).join(',');
+          if (before !== after) { state.detail.activity = data.activity; changed = true; }
         }
+        if (FA.applyReactions(state.detail.messages, data.reactions)) changed = true;
+        if (changed) paintChat();
       },
       onCatchup: (n) => {
         if (!state.detail || state.detail.id !== ticket.id) return;
@@ -245,7 +250,29 @@
     });
   }
 
+  // حركة الإدارة على البلاغ (مين فتح، مين بعت، مين رد) بتتعرض بين الرسايل.
+  function chatActivity() {
+    return (state.detail && state.detail.activity) || [];
+  }
+
+  function paintChat() {
+    const box = $('d-chat');
+    if (!box || !state.detail) return;
+    box.innerHTML = chatThread(state.detail.messages, {
+      empty: 'لسه مفيش رسايل على البلاغ ده.',
+      me: meOf(),
+      activity: chatActivity(),
+    });
+  }
+
+  // بعد أي حركة على البلاغ بنحدّث التفاصيل من غير ما نضيّع سطر حركة الإدارة اللي معانا.
+  function setDetail(ticket) {
+    state.detail = { ...ticket, activity: chatActivity() };
+    renderDetail(state.detail);
+  }
+
   function renderDetail(ticket) {
+    const activity = (state.detail && state.detail.activity) || ticket.activity || [];
     const techOptions = state.technicians.filter((t) => t.active)
       .map((t) => `<option value="${t.id}" ${ticket.technician && ticket.technician.id === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
     const problemOptions = PROBLEM_ORDER.map((key) =>
@@ -278,7 +305,7 @@
 
       <div class="fa-card">
         <p class="fa-label">محادثة البلاغ</p>
-        <div class="fa-chat" id="d-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() })}</div>
+        <div class="fa-chat" id="d-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf(), activity })}</div>
         <div class="fa-reply-bar" id="d-reply-bar" hidden></div>
         <textarea class="fa-input" id="d-msg" rows="2" placeholder="اكتب ردك للعميل…"></textarea>
         <div class="fa-row">
@@ -325,8 +352,7 @@
       try {
         const data = await api(`/api/admin/tickets/${ticket.id}/messages/${messageId}/react`, { method: 'POST', body: { emoji: '👍' } });
         state.detail.messages = data.messages;
-        const chat = $('d-chat');
-        if (chat) chat.innerHTML = chatThread(state.detail.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() });
+        paintChat();
       } catch (e) { toast('التفاعل ماحصلش. جرب تاني.'); }
     }
     FA.wireChatActions($('d-chat'), {
@@ -367,8 +393,7 @@
     $('d-problem').addEventListener('change', async (event) => {
       try {
         const data = await api(`/api/admin/tickets/${ticket.id}`, { method: 'PATCH', body: { problem: event.target.value } });
-        state.detail = data.ticket;
-        renderDetail(data.ticket);
+        setDetail(data.ticket);
         loadTickets(true).catch(() => {});
         toast('نوع العطل اتحدث.');
       } catch (e) { toast('مش قادر أحدّث نوع العطل.'); }
@@ -379,8 +404,7 @@
       if (!techId) { toast('اختار الفني الأول.'); return; }
       try {
         const data = await api(`/api/admin/tickets/${ticket.id}/assign`, { method: 'POST', body: { technicianId: Number(techId) } });
-        state.detail = data.ticket;
-        renderDetail(data.ticket);
+        setDetail(data.ticket);
         loadTickets(true).catch(() => {});
         toast('البلاغ اتبعت للفني، والعميل هيتبلغ على الواتساب لو متظبط.');
       } catch (e) { toast('الإرسال ماحصلش. جرب تاني.'); }
@@ -390,8 +414,7 @@
       btn.addEventListener('click', async () => {
         try {
           const data = await api(`/api/admin/tickets/${ticket.id}/status`, { method: 'POST', body: { status: btn.dataset.status } });
-          state.detail = data.ticket;
-          renderDetail(data.ticket);
+          setDetail(data.ticket);
           loadTickets(true).catch(() => {});
           toast('الحالة اتحدثت.');
         } catch (e) { toast('مش قادر أغيّر الحالة.'); }
@@ -403,8 +426,7 @@
       if (!body) { toast('اكتب الملاحظة الأول.'); return; }
       try {
         const data = await api(`/api/admin/tickets/${ticket.id}/note`, { method: 'POST', body: { body } });
-        state.detail = data.ticket;
-        renderDetail(data.ticket);
+        setDetail(data.ticket);
       } catch (e) { toast('الملاحظة ماحفظتش.'); }
     });
 
@@ -415,8 +437,7 @@
           method: 'POST', raw: blob, contentType: blob.type || 'audio/webm',
           headers: { 'x-duration-ms': String(durationMs || 0) },
         });
-        state.detail = data.ticket;
-        renderDetail(data.ticket);
+        setDetail(data.ticket);
         toast('التسجيل اتحفظ.');
       },
     });
@@ -743,7 +764,7 @@
   function timeShort(iso) {
     if (!iso) return '';
     try {
-      return new Date(iso).toLocaleString('ar-EG', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+      return new Date(iso).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
     } catch (e) { return ''; }
   }
 
@@ -884,6 +905,134 @@
     } catch (e) { toast('مش قادر أحفظ البيانات.'); }
   });
 
+  // ---------------- الإدارة (أكتر من أدمن) ----------------
+  async function loadAdmins() {
+    const data = await api('/api/admin/admins');
+    state.admins = data.admins || [];
+    renderAdmins();
+  }
+
+  function renderAdmins() {
+    const box = $('admin-list');
+    const list = state.admins || [];
+    const onlyOne = list.length <= 1;
+    if (!list.length) {
+      box.innerHTML = '<p class="fa-empty">مفيش حسابات إدارة.</p>';
+      return;
+    }
+    box.innerHTML = list.map((a) => `
+      <div class="fa-card">
+        <div class="fa-card-head">
+          <div>
+            <p class="fa-card-title">${esc(a.name)}${a.isMe ? ' <span class="fa-chip fa-chip-fixed">انت</span>' : ''}</p>
+            <p class="fa-card-sub is-ltr">${esc(a.username)}</p>
+          </div>
+        </div>
+        <p class="fa-hint">اتضاف ${esc(timeShort(a.createdAt))}${a.activeSessions ? ` · ${a.activeSessions === 1 ? 'داخل على جهاز واحد' : `داخل على ${esc(a.activeSessions)} أجهزة`}` : ''}</p>
+        <div class="fa-row">
+          <button type="button" class="fa-btn fa-btn-sm" data-admin-pass="${a.id}">باسورد جديد</button>
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="danger" data-admin-remove="${a.id}" ${onlyOne ? 'disabled' : ''}>${a.isMe ? 'شيل حسابي' : 'شيل الأدمن'}</button>
+        </div>
+      </div>`).join('');
+
+    box.querySelectorAll('[data-admin-remove]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const admin = list.find((a) => String(a.id) === btn.dataset.adminRemove);
+        if (!admin) return;
+        const ok = window.confirm(admin.isMe
+          ? 'تشيل حسابك انت؟ مش هتقدر تدخل اللوحة تاني بيه.'
+          : `تشيل ${admin.name}؟ مش هيدخل اللوحة تاني.`);
+        if (!ok) return;
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/admin/admins/${admin.id}`, { method: 'DELETE' });
+          if (res.self) { location.reload(); return; }
+          await loadAdmins();
+          loadActivity().catch(() => {});
+          toast('الأدمن اتشال.');
+        } catch (err) {
+          toast(err.data && err.data.error === 'last_admin'
+            ? 'مينفعش تشيل آخر أدمن — لازم يفضل أدمن واحد على الأقل.'
+            : 'مش قادر أشيل الأدمن.');
+          btn.disabled = false;
+        }
+      });
+    });
+
+    box.querySelectorAll('[data-admin-pass]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const admin = list.find((a) => String(a.id) === btn.dataset.adminPass);
+        if (!admin) return;
+        const password = window.prompt(`باسورد جديد لـ ${admin.name} (6 حروف على الأقل):`);
+        if (!password) return;
+        try {
+          await api(`/api/admin/admins/${admin.id}`, { method: 'PATCH', body: { password } });
+          await loadAdmins();
+          toast('الباسورد اتغير. قوله للأدمن.');
+        } catch (e) {
+          toast(e.data && e.data.error === 'weak_password'
+            ? 'الباسورد لازم 6 حروف على الأقل.'
+            : 'مش قادر أغيّر الباسورد.');
+        }
+      });
+    });
+  }
+
+  $('add-admin').addEventListener('click', async () => {
+    const btn = $('add-admin');
+    $('a-error').hidden = true;
+    btn.disabled = true;
+    try {
+      await api('/api/admin/admins', {
+        method: 'POST',
+        body: {
+          name: $('a-name').value.trim(),
+          username: $('a-user').value.trim(),
+          password: $('a-pass').value,
+        },
+      });
+      ['a-name', 'a-user', 'a-pass'].forEach((id) => { $(id).value = ''; });
+      await loadAdmins();
+      loadActivity().catch(() => {});
+      toast('الأدمن اتضاف. قوله اسم الدخول والباسورد.');
+    } catch (err) {
+      const map = {
+        missing_name: 'اكتب الاسم.',
+        missing_username: 'اكتب اسم الدخول.',
+        weak_password: 'الباسورد لازم 6 حروف على الأقل.',
+        username_taken: 'اسم الدخول ده متاخد — جرّب اسم تاني.',
+      };
+      $('a-error').textContent = map[err.data && err.data.error] || 'الأدمن ماضافش. جرب تاني.';
+      $('a-error').hidden = false;
+    } finally { btn.disabled = false; }
+  });
+
+  // ---------------- سجل حركة الإدارة ----------------
+  async function loadActivity() {
+    const data = await api('/api/admin/activity?limit=40');
+    state.activity = data.activity || [];
+    renderActivity();
+  }
+
+  function renderActivity() {
+    const box = $('activity-list');
+    const rows = state.activity || [];
+    if (!rows.length) {
+      box.innerHTML = '<p class="fa-empty">لسه مفيش حركة من الإدارة.</p>';
+      return;
+    }
+    box.innerHTML = `<ul class="fa-timeline">${rows.map((a) => `
+      <li class="fa-tl-item">
+        <span class="fa-tl-status">${esc(a.adminName)}</span>
+        <span class="fa-tl-time">${esc(a.label)}${a.ticketNumber ? ` · بلاغ ${esc(a.ticketNumber)}` : ''} · ${esc(timeShort(a.at))}</span>
+        ${a.detail ? `<span class="fa-tl-body">${esc(a.detail)}</span>` : ''}
+      </li>`).join('')}</ul>`;
+  }
+
+  $('activity-refresh').addEventListener('click', () => {
+    loadActivity().then(() => toast('السجل اتحدّث.')).catch(() => toast('مش قادر أجيب السجل.'));
+  });
+
   // ---------------- تابات ----------------
   const TABS = ['tickets', 'inbox', 'team', 'settings'];
   function showTab(name) {
@@ -898,7 +1047,11 @@
     if (name === 'tickets') loadTickets(true).catch(() => {});
     if (name === 'inbox') loadInbox(false).catch(() => {});
     if (name === 'team') loadTeam().catch(() => {});
-    if (name === 'settings') loadSettings().catch(() => {});
+    if (name === 'settings') {
+      loadSettings().catch(() => {});
+      loadAdmins().catch(() => {});
+      loadActivity().catch(() => {});
+    }
   }
   document.querySelectorAll('.fa-nav [data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => showTab(btn.dataset.tab));

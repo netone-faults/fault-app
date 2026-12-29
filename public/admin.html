@@ -19,7 +19,7 @@
 <div id="login-view" class="fa-shell fa-login" hidden>
   <div class="fa-card">
     <h1>لوحة الإدارة</h1>
-    <p class="fa-hint">ادخل بحساب الإدارة عشان تشوف البلاغات وتوزّعها على الفنيين.</p>
+    <p class="fa-hint">ادخل بحساب الإدارة عشان تشوف البلاغات وتوزّعها على الفنيين. أي أدمن بيدخل من هنا بحسابه.</p>
     <div class="fa-field">
       <label class="fa-label" for="l-user">اسم المستخدم</label>
       <input id="l-user" class="fa-input is-ltr" autocomplete="username" placeholder="admin">
@@ -183,6 +183,43 @@
           </div>
           <p class="fa-error" data-logo-error hidden></p>
         </div>
+      </div>
+
+      <!-- الإدارة: أكتر من أدمن، وكلهم بيشوفوا نفس البلاغات والتنبيهات -->
+      <div class="fa-section">
+        <h2>الإدارة</h2>
+        <p class="lead">أي حد تزوّده هنا بيبقى أدمن زيك بالظبط: بيدخل من نفس شاشة الدخول، ويشوف كل البلاغات والتنبيهات.</p>
+        <div id="admin-list"></div>
+        <div class="fa-card">
+          <p class="fa-label">ضيف أدمن جديد</p>
+          <div class="fa-field">
+            <label class="fa-label" for="a-name">الاسم</label>
+            <input class="fa-input" id="a-name" placeholder="مثال: كريم منصور">
+          </div>
+          <div class="fa-field">
+            <label class="fa-label" for="a-user">اسم الدخول (اختياري)</label>
+            <input class="fa-input is-ltr" id="a-user" placeholder="karim">
+            <p class="fa-hint">لو سيبته فاضي، بيدخل باسمه زي ما هو مكتوب فوق.</p>
+          </div>
+          <div class="fa-field">
+            <label class="fa-label" for="a-pass">الباسورد</label>
+            <input class="fa-input is-ltr" id="a-pass" type="text" placeholder="6 حروف على الأقل">
+          </div>
+          <p class="fa-error" id="a-error" hidden></p>
+          <div class="fa-stack">
+            <button class="fa-btn" data-variant="primary" id="add-admin">ضيف الأدمن</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- سجل الحركة: مين عمل إيه وامتى -->
+      <div class="fa-section">
+        <div class="fa-section-head">
+          <h2>سجل الحركة</h2>
+          <button class="fa-btn fa-btn-sm" data-variant="ghost" id="activity-refresh">تحديث</button>
+        </div>
+        <p class="lead">مين فتح بلاغ، ومين بعته لفني، ومين رد أو قفل — بالاسم والوقت.</p>
+        <div class="fa-card" id="activity-list"></div>
       </div>
 
       <div class="fa-section">
