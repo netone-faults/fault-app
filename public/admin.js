@@ -1059,6 +1059,7 @@
     $('s-biz').value = data.settings.business_name || '';
     $('s-phone').value = data.settings.admin_phone || '';
     $('s-reply').value = data.settings.auto_reply || '';
+    $('s-welcome').value = data.settings.welcome_message || '';
     $('s-close-notice').checked = data.settings.notify_whatsapp_on_close !== false;
     $('wa-state').textContent = data.whatsappConfigured
       ? 'الواتساب متظبط على السيرفر ✓' : 'الواتساب مش متظبط على السيرفر — ضيف المتغيرات في .env.';
@@ -1238,7 +1239,7 @@
     try {
       const data = await api('/api/admin/settings', {
         method: 'PATCH',
-        body: { business_name: $('s-biz').value.trim(), admin_phone: $('s-phone').value.trim(), auto_reply: $('s-reply').value.trim(), notify_whatsapp_on_close: $('s-close-notice').checked },
+        body: { business_name: $('s-biz').value.trim(), admin_phone: $('s-phone').value.trim(), auto_reply: $('s-reply').value.trim(), welcome_message: $('s-welcome').value.trim(), notify_whatsapp_on_close: $('s-close-notice').checked },
       });
       state.settings = { ...data.settings, __waConfigured: state.settings.__waConfigured };
       $('biz-name').textContent = data.settings.business_name || 'لوحة الإدارة';

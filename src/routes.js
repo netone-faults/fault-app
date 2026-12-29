@@ -948,6 +948,7 @@ router.patch('/admin/settings', wrap(async (req, res) => {
   if (typeof body.notify_whatsapp_on_new === 'boolean') patch.notify_whatsapp_on_new = body.notify_whatsapp_on_new;
   if (typeof body.notify_whatsapp_on_close === 'boolean') patch.notify_whatsapp_on_close = body.notify_whatsapp_on_close;
   if (typeof body.auto_reply === 'string') patch.auto_reply = body.auto_reply.trim().slice(0, 500);
+  if (typeof body.welcome_message === 'string') patch.welcome_message = body.welcome_message.trim().slice(0, 900);
   // الشعار بيتحفظ في صف مستقل (مش جوه إعدادات التطبيق) عشان ميتقراش مع كل طلب.
   let logoChanged = false;
   let logo = null;

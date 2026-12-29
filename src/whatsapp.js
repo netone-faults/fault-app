@@ -368,6 +368,22 @@ async function ingestMessage(message, contact) {
         console.error('[wa] media download failed', err.message);
       }
     }
+    // أول مرة العميل يكلّمنا (مش بلاغ): نرحّب بيه ونبعتله لينك التطبيق.
+    // مرة واحدة كل ٢٤ ساعة عشان مايبقاش سبام لو بعت كذا رسالة ورا بعض.
+    const welcomed = await db.one(
+      `select 1 from wa_messages
+        where phone = $1 and direction = 'out' and created_at > now() - interval '24 hours' limit 1`,
+      [from]
+    );
+    if (!welcomed) {
+      const settings = await domain.getSettings();
+      const welcome = String(settings.welcome_message || '').trim();
+      if (welcome) {
+        const link = String(cfg().appUrl || '').replace(/\/$/, '');
+        const body = welcome.replace(/\{link\}/g, link);
+        if (body) await sendText(from, body, {});
+      }
+    }
     return { inboxId: Number(row.id), greeting: isGreeting(text) };
   }
 
