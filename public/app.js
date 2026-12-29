@@ -398,12 +398,22 @@ window.FA = (function () {
     await api('/api/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
   }
 
-  // بيتنادى مع كل فتح للتطبيق: بيخلّي السيرفر عنده آخر اشتراك للجهاز ده،
-  // فلو الاشتراك اتجدد من غير ما حد ياخد باله، بيتحدّث لوحده.
+  // بيتنادى مع كل فتح للتطبيق: بيخلّي السيرفر عنده آخر اشتراك للجهاز ده.
+  // ولو الاشتراك باظ أو اتجدد أو بقى بمفتاح قديم، بيعمله من جديد لوحده
+  // (بس لو الإذن متسمح أصلاً — مش بنسأل من غير ما حد يلمس حاجة).
   async function syncPush() {
     if (!pushSupported() || Notification.permission !== 'granted') return null;
-    const sub = await currentSubscription();
-    if (!sub) return null;
+    const data = await api('/api/push/key').catch(() => null);
+    const key = data && data.key;
+    if (!key) return null;
+    let sub = await currentSubscription();
+    if (sub && !subscriptionMatchesKey(sub, key)) {
+      try { await sub.unsubscribe(); } catch (e) { /* ignore */ }
+      sub = null;
+    }
+    if (!sub) {
+      try { return await enablePush(); } catch (e) { return null; }
+    }
     try { await saveSubscription(sub); } catch (e) { return null; }
     return sub;
   }

@@ -56,7 +56,7 @@ async function showPush(data) {
     lang: 'ar',
     dir: 'rtl',
     icon: '/icon-192.png',
-    badge: '/icon-192.png',
+    badge: '/badge-96.png',
     timestamp: Date.now(),
     data: { url: data.url || '/', kind: data.kind || 'fault', ticketId: data.ticketId || null },
     actions: [{ action: 'open', title: 'افتح' }, { action: 'done', title: 'تم' }],
