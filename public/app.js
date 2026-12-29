@@ -458,6 +458,37 @@ window.FA = (function () {
     return api('/api/push/status');
   }
 
+  // اشتراك جهاز العميل ببلاغ معيّن (مالوش حساب): بنمرر رقم البلاغ والرقم اللي بلّغ بيه،
+  // والسيرفر بيرفض لو الرقم مش رقم البلاغ.
+  async function subscribeTicketPush({ number, phone }) {
+    if (!pushSupported()) throw new Error('push_unsupported');
+    const data = await api('/api/push/key');
+    const key = data && data.key;
+    if (!key) throw new Error('push_not_configured');
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') throw new Error('permission_denied');
+    await registerWorker();
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && !subscriptionMatchesKey(sub, key)) {
+      try { await sub.unsubscribe(); } catch (e) { /* ignore */ }
+      sub = null;
+    }
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(key) });
+    }
+    await api(`/api/public/tickets/${number}/push`, { method: 'POST', body: { phone, subscription: sub.toJSON() } });
+    return sub;
+  }
+
+  function ticketPushStatus(number, phone) {
+    return api(`/api/public/tickets/${number}/push?phone=${encodeURIComponent(phone || '')}`);
+  }
+
+  function ticketPushTest(number, phone, delaySeconds = 15) {
+    return api(`/api/public/tickets/${number}/push/test`, { method: 'POST', body: { phone, delaySeconds } });
+  }
+
   function installAvailable() {
     return !!installEvent;
   }
@@ -583,6 +614,7 @@ window.FA = (function () {
     arm, play, stop, createRecorder,
     pushSupported, pushStatus, enablePush, disablePush, registerWorker, isIos, standalone,
     syncPush, pushTest, pushServerStatus, endpointTail, installAvailable, promptInstall,
+    subscribeTicketPush, ticketPushStatus, ticketPushTest,
     chip, timeline, waLink, chatThread, liveMessages,
   };
 })();

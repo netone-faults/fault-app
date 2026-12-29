@@ -724,3 +724,106 @@ test('رسالة العميل بتبعت إشعار موبايل للإدارة 
   );
   assert.ok(after.every((n) => Number(n.sent_count) >= 1), 'كل تنبيه لازم يتبعت ' + JSON.stringify(after));
 });
+
+// ============ إشعارات موبايل العميل ============
+test('العميل بيشغّل الإشعارات برقمه، والسيرفر بيرفض رقم مش بتاع البلاغ', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل إشعار', phone: '01099887711', line: '707', problem: 'outage' },
+  });
+  const number = created.body.number;
+
+  const mk = (path) => {
+    const ecdh = crypto.createECDH('prime256v1');
+    ecdh.generateKeys();
+    return {
+      endpoint: `${process.env.FAKE_PUSH_URL}/push/${path}`,
+      keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') },
+    };
+  };
+
+  // رقم غلط = مرفوض
+  const wrong = await call(`/api/public/tickets/${number}/push`, {
+    method: 'POST', body: { phone: '01000000000', subscription: mk('customer-wrong') },
+  });
+  assert.equal(wrong.status, 403);
+
+  // رقمه = مقبول
+  const ok = await call(`/api/public/tickets/${number}/push`, {
+    method: 'POST', body: { phone: '01099887711', subscription: mk('customer-device') },
+  });
+  assert.equal(ok.status, 201);
+
+  const st = await call(`/api/public/tickets/${number}/push?phone=01099887711`);
+  assert.equal(st.body.devices, 1);
+});
+
+test('رد الإدارة بيرن على موبايل العميل، وإشعار تاني بلاغ مبيوصلوش', async () => {
+  const a = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل أ', phone: '01099887722', line: '708', problem: 'slow' },
+  });
+  const b = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل ب', phone: '01099887733', line: '709', problem: 'router' },
+  });
+  const mk = (path) => {
+    const ecdh = crypto.createECDH('prime256v1');
+    ecdh.generateKeys();
+    return {
+      endpoint: `${process.env.FAKE_PUSH_URL}/push/${path}`,
+      keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') },
+    };
+  };
+  await call(`/api/public/tickets/${a.body.number}/push`, { method: 'POST', body: { phone: '01099887722', subscription: mk('cust-a') } });
+  await call(`/api/public/tickets/${b.body.number}/push`, { method: 'POST', body: { phone: '01099887733', subscription: mk('cust-b') } });
+
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticketA = list.body.tickets.find((t) => t.number === a.body.number);
+
+  fakePushHits = [];
+  const reply = await call(`/api/admin/tickets/${ticketA.id}/messages`, {
+    method: 'POST', cookie: adminCookie, body: { body: 'الفني جاي بعد ساعة' },
+  });
+  assert.equal(reply.status, 201);
+
+  const notes = await db.many(
+    `select target_role, target_id from notifications where kind = 'ticket_reply' and ticket_id = $1`, [ticketA.id]
+  );
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].target_role, 'customer');
+
+  await new Promise((r) => setTimeout(r, 1500));
+  const urls = fakePushHits.map((h) => h.url);
+  assert.ok(urls.some((u) => u.includes('cust-a')), 'جهاز عميل البلاغ لازم يستقبل');
+  assert.ok(!urls.some((u) => u.includes('cust-b')), 'جهاز عميل تاني مبيستقبلش رسالة بلاغ مش بتاعه');
+});
+
+test('تجربة الإشعار للعميل بتتجدول على السيرفر ومابتوصلش فورًا', async () => {
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل تجربة', phone: '01099887744', line: '710', problem: 'outage' },
+  });
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.generateKeys();
+  await call(`/api/public/tickets/${created.body.number}/push`, {
+    method: 'POST',
+    body: {
+      phone: '01099887744',
+      subscription: {
+        endpoint: `${process.env.FAKE_PUSH_URL}/push/cust-test`,
+        keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') },
+      },
+    },
+  });
+  fakePushHits = [];
+  const res = await call(`/api/public/tickets/${created.body.number}/push/test`, {
+    method: 'POST', body: { phone: '01099887744', delaySeconds: 30 },
+  });
+  assert.equal(res.status, 201);
+  assert.equal(res.body.delaySeconds, 30);
+  await new Promise((r) => setTimeout(r, 1500));
+  const note = await db.one(
+    `select sent_at, send_after from notifications where kind = 'customer_test' and ticket_id = (select id from tickets where number = $1)`,
+    [created.body.number]
+  );
+  assert.ok(note, 'لازم يتسجل إشعار تجربة');
+  assert.equal(note.sent_at, null, 'التجربة ميتاخدش قبل ميعادها');
+  assert.ok(new Date(note.send_after).getTime() > Date.now() + 20000, 'معاده بعد ٣٠ ثانية');
+});

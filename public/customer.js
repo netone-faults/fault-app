@@ -202,6 +202,16 @@
           <span class="fa-hint" id="c-msg-hint"></span>
         </div>`}
       </div>
+      <div class="fa-chat-block" id="c-push-block">
+        <p class="fa-label">إشعارات الموبايل</p>
+        <p class="fa-hint">خلّي موبايلك يرن أول ما الشغل يرد عليك، حتى لو الصفحة مقفولة.</p>
+        <input class="fa-input is-ltr" id="c-push-phone" type="tel" inputmode="tel" placeholder="رقم الموبايل اللي بلّغت بيه">
+        <div class="fa-row">
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="c-push-on">شغّل الإشعارات</button>
+          <button type="button" class="fa-btn fa-btn-sm" id="c-push-test" hidden>جرّب إشعار</button>
+          <span class="fa-hint" id="c-push-hint"></span>
+        </div>
+      </div>
     </div>`;
   }
 
@@ -259,6 +269,61 @@
     });
   }
 
+  // العميل بيشغّل الإشعارات بضغطة واحدة، وبيتأكد إنه شغال بتجربة حقيقية.
+  function wirePush(number) {
+    const btn = $('c-push-on');
+    const testBtn = $('c-push-test');
+    const phone = $('c-push-phone');
+    const hint = $('c-push-hint');
+    if (!btn || !phone) return;
+    // لو العميل شغّلها قبل كده على الجهاز ده، بنجدد الاشتراك في السكات
+    // (كروم بيجدد الاشتراك لوحده أحيانًا، والقديم بيبقى ميت).
+    let saved = null;
+    try { saved = localStorage.getItem('fa-phone-' + number); } catch (e) { saved = null; }
+    if (saved && 'Notification' in window && Notification.permission === 'granted') {
+      phone.value = saved;
+      FA.subscribeTicketPush({ number, phone: saved }).then(() => {
+        hint.textContent = 'الإشعارات شغالة على الموبايل ده ✓';
+        btn.hidden = true;
+        if (testBtn) testBtn.hidden = false;
+      }).catch(() => { /* لو فشلت، الزرار ظاهر عادي */ });
+    }
+    btn.addEventListener('click', async () => {
+      const value = phone.value.replace(/[^0-9]/g, '');
+      if (value.length < 8) { hint.textContent = 'اكتب رقم الموبايل اللي بلّغت بيه.'; return; }
+      btn.disabled = true;
+      hint.textContent = 'بنجهّز الإشعارات…';
+      try {
+        await FA.subscribeTicketPush({ number, phone: value });
+        try { localStorage.setItem('fa-phone-' + number, value); } catch (e) { /* ignore */ }
+        hint.textContent = 'الإشعارات شغالة على الموبايل ده ✓';
+        btn.hidden = true;
+        if (testBtn) testBtn.hidden = false;
+      } catch (err) {
+        btn.disabled = false;
+        hint.textContent = err.status === 403
+          ? 'الرقم ده مش رقم البلاغ. اكتب نفس الرقم اللي بلّغت بيه.'
+          : (err.message === 'permission_denied'
+            ? 'الإشعارات مرفوضة من إعدادات المتصفح. افتحها وسمح بالإشعارات وجرب تاني.'
+            : 'الإشعارات ماشتغلتش. جرب تاني.');
+      }
+    });
+    if (testBtn) {
+      testBtn.addEventListener('click', async () => {
+        const value = phone.value.replace(/[^0-9]/g, '');
+        testBtn.disabled = true;
+        try {
+          const res = await FA.ticketPushTest(number, value, 15);
+          hint.textContent = `هنبعت إشعار بعد ${res.delaySeconds} ثانية — اقفل الصفحة واستنى.`;
+          setTimeout(() => { testBtn.disabled = false; }, 20000);
+        } catch (e) {
+          testBtn.disabled = false;
+          hint.textContent = 'التجربة مابعتتش. جرب تاني.';
+        }
+      });
+    }
+  }
+
   async function lookup() {
     const raw = $('t-number').value.replace(/[^0-9]/g, '');
     const errEl = $('t-error');
@@ -270,6 +335,7 @@
       const data = await api(`/api/public/tickets/${raw}`);
       box.innerHTML = ticketCard(data.ticket);
       wireChat(raw);
+      wirePush(raw);
       startLive(raw, data.ticket.messages || []);
     } catch (err) {
       if (err.status === 404) {

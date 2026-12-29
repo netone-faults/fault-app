@@ -85,11 +85,15 @@ async function dispatchPending({ limit = 50, ids = null } = {}) {
   let sent = 0;
   let failed = 0;
   for (const note of pending) {
-    const subs = await db.many(
-      `select * from push_subscriptions
-        where role = $1 and ($2::bigint is null or subject_id = $2)`,
-      [note.target_role, note.target_id]
-    );
+    // العميل مالوش حساب، فاشتراكه مربوط بالبلاغ نفسه مش بمستخدم.
+    const table = note.target_role === 'customer' ? 'ticket_subscriptions' : 'push_subscriptions';
+    const subs = note.target_role === 'customer'
+      ? await db.many('select * from ticket_subscriptions where ticket_id = $1', [note.target_id])
+      : await db.many(
+          `select * from push_subscriptions
+            where role = $1 and ($2::bigint is null or subject_id = $2)`,
+          [note.target_role, note.target_id]
+        );
     let delivered = 0;
     let lastError = null;
     let retryable = false;
@@ -111,15 +115,15 @@ async function dispatchPending({ limit = 50, ids = null } = {}) {
         );
         delivered += 1;
         sent += 1;
-        await db.q('update push_subscriptions set last_ok_at = now(), last_error = null where id = $1', [sub.id]);
+        await db.q(`update ${table} set last_ok_at = now(), last_error = null where id = $1`, [sub.id]);
       } catch (err) {
         lastError = `${err.statusCode || ''} ${err.message}`.trim();
         if (err.statusCode === 404 || err.statusCode === 410) {
           // الاشتراك ميت (التطبيق اتشال أو بيانات المتصفح اتمسحت).
-          await db.q('delete from push_subscriptions where id = $1', [sub.id]);
+          await db.q(`delete from ${table} where id = $1`, [sub.id]);
         } else {
           retryable = true;
-          await db.q('update push_subscriptions set last_error = $2 where id = $1', [sub.id, lastError]);
+          await db.q(`update ${table} set last_error = $2 where id = $1`, [sub.id, lastError]);
         }
       }
     }

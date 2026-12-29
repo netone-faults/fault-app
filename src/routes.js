@@ -169,6 +169,68 @@ router.post('/public/tickets/:number/messages', wrap(async (req, res) => {
   res.status(201).json({ ok: true, messages: messages.map(domain.serializeMessage) });
 }));
 
+// ================= إشعارات موبايل العميل =================
+// العميل مالوش حساب، فبنربط اشتراك الجهاز بالبلاغ نفسه (ticket_id).
+// الشرط الوحيد: رقم الموبايل اللي بلّغ بيه. من غير الشرط ده أي حد يعرف رقم
+// بلاغ (أرقام متتالية) يقدر يشترك على بلاغ مش بتاعه ويقرا ردود الشغل على موبايله.
+function customerOwnsTicket(ticket, phone) {
+  const given = domain.normalizePhone(phone);
+  return Boolean(given) && given === ticket.phone;
+}
+
+router.post('/public/tickets/:number/push', wrap(async (req, res) => {
+  const ip = clientIp(req);
+  if (limited(`cpush:${ip}`, 20, 10 * 60 * 1000)) return res.status(429).json({ error: 'too_many_lookups' });
+  const number = Number(String(req.params.number).replace(/[^0-9]/g, ''));
+  const ticket = await domain.getTicketByNumber(number);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  if (!customerOwnsTicket(ticket, req.body?.phone)) return res.status(403).json({ error: 'phone_mismatch' });
+  const sub = req.body?.subscription || {};
+  if (!sub.endpoint || !sub.keys?.p256dh || !sub.keys?.auth) return bad(res, 'bad_subscription');
+  const ua = String(req.headers['user-agent'] || '');
+  const device = /Android/i.test(ua) ? 'أندرويد' : (/iPhone|iPad/i.test(ua) ? 'آيفون' : 'كمبيوتر');
+  await db.q(
+    `insert into ticket_subscriptions (ticket_id, endpoint, p256dh, auth, user_agent, device)
+     values ($1, $2, $3, $4, $5, $6)
+     on conflict (endpoint) do update set ticket_id = excluded.ticket_id, p256dh = excluded.p256dh,
+       auth = excluded.auth, user_agent = excluded.user_agent, device = excluded.device`,
+    [ticket.id, sub.endpoint, sub.keys.p256dh, sub.keys.auth, ua.slice(0, 200), device]
+  );
+  res.status(201).json({ ok: true });
+}));
+
+router.get('/public/tickets/:number/push', wrap(async (req, res) => {
+  const number = Number(String(req.params.number).replace(/[^0-9]/g, ''));
+  const ticket = await domain.getTicketByNumber(number);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  if (!customerOwnsTicket(ticket, req.query?.phone)) return res.status(403).json({ error: 'phone_mismatch' });
+  const row = await db.one(
+    `select count(*)::int as devices, max(created_at) as last_at from ticket_subscriptions where ticket_id = $1`,
+    [ticket.id]
+  );
+  res.json({ devices: Number(row.devices || 0), lastAt: row.last_at || null });
+}));
+
+// إشعار تجريبي بيتجدول على السيرفر، فالعميل يقفل الصفحة ويستنى ويشوفه بيوصل.
+router.post('/public/tickets/:number/push/test', wrap(async (req, res) => {
+  const ip = clientIp(req);
+  if (limited(`ctest:${ip}`, 6, 10 * 60 * 1000)) return res.status(429).json({ error: 'too_many_lookups' });
+  const number = Number(String(req.params.number).replace(/[^0-9]/g, ''));
+  const ticket = await domain.getTicketByNumber(number);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  if (!customerOwnsTicket(ticket, req.body?.phone)) return res.status(403).json({ error: 'phone_mismatch' });
+  const delay = Math.min(60, Math.max(5, Number(req.body?.delaySeconds || 15)));
+  const note = await db.one(
+    `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound, send_after)
+     values ('customer_test', $1, 'customer', $1, $2, $3, $4, 'chime', now() + make_interval(secs => $5))
+     returning id`,
+    [ticket.id, 'تجربة إشعار من نت وان', `ده إشعار تجريبي على بلاغ ${ticket.number}.`,
+      `/?n=${ticket.number}#track`, delay]
+  );
+  push.notifyPending();
+  res.status(201).json({ ok: true, id: Number(note.id), delaySeconds: delay });
+}));
+
 // ================= الإدارة =================
 router.use('/admin', auth.requireRole('admin'));
 
@@ -218,6 +280,14 @@ router.post('/admin/tickets/:id/messages', wrap(async (req, res) => {
     direction: 'out', channel, authorType: user.role === 'tech' ? 'technician' : 'admin',
     authorName: user.name, body, waMessageId: sent && sent.id ? sent.id : null,
   });
+
+  // العميل بيترن على موبايله هو كمان (حتى لو الصفحة مقفولة).
+  await db.q(
+    `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound)
+     values ('ticket_reply', $1, 'customer', $1, $2, $3, $4, 'chime')`,
+    [ticket.id, `رد جديد على بلاغ ${ticket.number}`, body.slice(0, 140), `/?n=${ticket.number}#track`]
+  );
+  push.notifyPending();
 
   const messages = await domain.listMessages(ticket.id);
   res.status(201).json({
@@ -467,6 +537,14 @@ router.post('/tech/tickets/:id/messages', wrap(async (req, res) => {
     direction: 'out', channel, authorType: 'technician',
     authorName: ctx.user.name, body, waMessageId: sent && sent.id ? sent.id : null,
   });
+
+  // نفس الحكاية: الفني بيرد والعميل بيترن على موبايله.
+  await db.q(
+    `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound)
+     values ('ticket_reply', $1, 'customer', $1, $2, $3, $4, 'chime')`,
+    [ticket.id, `رد جديد على بلاغ ${ticket.number}`, body.slice(0, 140), `/?n=${ticket.number}#track`]
+  );
+  push.notifyPending();
 
   const messages = await domain.listMessages(ticket.id);
   res.status(201).json({
