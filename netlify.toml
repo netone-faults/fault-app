@@ -1,4 +1,12 @@
-# إعداد Netlify: الملفات الثابتة من public/، وكل حاجة تانية بتروح للـ function.
+# النسخة القديمة على Netlify اتقفلت: التطبيق كله بقى على Vercel.
+# أي حد لسه فاتح اللينك القديم (أو مثبّت التطبيق منه) بيوصل على النسخة الجديدة.
+[[redirects]]
+  from = "/*"
+  to = "https://fault-app-pi.vercel.app/:splat"
+  status = 301
+  force = true
+
+# إعداد Netlify (النسخة القديمة): الملفات الثابتة من public/، وكل حاجة تانية بتروح للـ function.
 [build]
   publish = "public"
   functions = "netlify/functions"
