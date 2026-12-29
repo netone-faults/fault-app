@@ -29,8 +29,11 @@
   --shadow-toast: 0 14px 30px -14px rgba(12, 39, 35, .9);
   --card-tint: linear-gradient(180deg, #fff 0%, #f7fbf9 100%);
   --input-line: #d7e3de;
-  --chip-working-bg: #dcefe8;
-  --chip-working-fg: #14584a;
+  /* ألوان حالة البلاغ: كل حالة ليها لونها في القايمة وفي البلاغ وفي المحادثة */
+  --st-new-bg: #fdf1d6; --st-new-fg: #7a4f00; --st-new-bar: #d99b1e;
+  --st-dispatched-bg: #e2ecfb; --st-dispatched-fg: #2b4a85; --st-dispatched-bar: #3b6fd4;
+  --st-working-bg: #efe7fb; --st-working-fg: #5a2f9e; --st-working-bar: #7b4fd0;
+  --st-fixed-bg: #ddf3e3; --st-fixed-fg: #14612f; --st-fixed-bar: #1f8a4c;
   --banner-grad: linear-gradient(135deg, #b3261e 0%, #8d1a14 100%);
   --shadow-alarm: 0 14px 28px -16px rgba(179, 38, 30, .9);
   --bubble-out-bg: linear-gradient(180deg, #e2f2ea 0%, #d8ece2 100%);
@@ -135,10 +138,12 @@ textarea.fa-input { min-height: 88px; padding: 12px 14px; line-height: 24px; res
 .fa-ticketno { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.01em; color: var(--ds-ink); }
 .fa-ticketno-lg { font-size: 38px; }
 .fa-chip { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.fa-chip-new { background: var(--ds-raised); color: var(--ds-ink-2); }
-.fa-chip-dispatched { background: #e8eefb; color: #2f4a86; }
-.fa-chip-working { background: #e6f1ee; color: #2f6b5e; }
-.fa-chip-fixed { background: var(--ds-mint); color: var(--ds-ink); }
+.fa-chip-new { background: var(--st-new-bg); color: var(--st-new-fg); }
+.fa-chip-dispatched { background: var(--st-dispatched-bg); color: var(--st-dispatched-fg); }
+.fa-chip-working { background: var(--st-working-bg); color: var(--st-working-fg); }
+.fa-chip-fixed { background: var(--st-fixed-bg); color: var(--st-fixed-fg); }
+/* نقطة صغيرة بلون الحالة جوه الشريحة — الحالة تبان من نظرة */
+.fa-chip::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-inline-end: 6px; }
 
 .fa-card {
   display: flex; flex-direction: column; gap: 14px; margin-block: 12px; padding: 16px;
@@ -333,10 +338,10 @@ body {
 
 /* شرائح الحالة */
 .fa-chip { height: 26px; padding: 0 12px; }
-.fa-chip-new { background: #fdf1d6; color: #7a4f00; }
-.fa-chip-dispatched { background: #e2ecfb; color: #2b4a85; }
-.fa-chip-working { background: var(--chip-working-bg); color: var(--chip-working-fg); }
-.fa-chip-fixed { background: var(--brand); color: #fff; }
+.fa-chip-new { background: var(--st-new-bg); color: var(--st-new-fg); }
+.fa-chip-dispatched { background: var(--st-dispatched-bg); color: var(--st-dispatched-fg); }
+.fa-chip-working { background: var(--st-working-bg); color: var(--st-working-fg); }
+.fa-chip-fixed { background: var(--st-fixed-bg); color: var(--st-fixed-fg); }
 
 /* إحصائيات وفلاتر */
 .fa-stat { background: var(--card-tint); }
@@ -429,8 +434,6 @@ html[data-theme="red"] {
   --shadow-toast: 0 14px 30px -14px rgba(60, 12, 9, .9);
   --card-tint: linear-gradient(180deg, #fff 0%, #fdf7f5 100%);
   --input-line: #ecd8d3;
-  --chip-working-bg: #fbe2dc;
-  --chip-working-fg: #8a1a10;
   --banner-grad: linear-gradient(135deg, #e5382a 0%, #b02016 100%);
   --shadow-alarm: 0 14px 28px -16px rgba(200, 40, 28, .85);
   --bubble-out-bg: linear-gradient(180deg, #fbe4df 0%, #f8d9d2 100%);
@@ -546,3 +549,25 @@ body.fa-ring-on { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .fa-ring-in, .fa-ring-name { animation: none; }
 }
+
+
+/* ================= لون حالة البلاغ ================= */
+/* في قايمة البلاغات: شريط بلون الحالة على أول السطر، عشان تعرف الحالة من غير ما تقرا. */
+.fa-item.is-new { border-inline-start: 4px solid var(--st-new-bar); }
+.fa-item.is-dispatched { border-inline-start: 4px solid var(--st-dispatched-bar); }
+.fa-item.is-working { border-inline-start: 4px solid var(--st-working-bar); }
+.fa-item.is-fixed { border-inline-start: 4px solid var(--st-fixed-bar); }
+
+/* كارت البلاغ نفسه: نفس الشريط بلون الحالة. */
+.fa-card-status.is-new { border-inline-start: 5px solid var(--st-new-bar); }
+.fa-card-status.is-dispatched { border-inline-start: 5px solid var(--st-dispatched-bar); }
+.fa-card-status.is-working { border-inline-start: 5px solid var(--st-working-bar); }
+.fa-card-status.is-fixed { border-inline-start: 5px solid var(--st-fixed-bar); }
+
+/* سطور الحركة في المحادثة: «فتح البلاغ» رمادي، «بدأ الشغل» بلون جاري العمل، «قفل البلاغ» بلون تم. */
+.fa-bubble.fa-line-opened { background: var(--ds-raised); border-color: var(--ds-hairline); border-inline-start: 3px solid var(--ds-ink-3); }
+.fa-bubble.fa-line-working { background: var(--st-working-bg); border-color: var(--st-working-bar); border-inline-start: 3px solid var(--st-working-bar); }
+.fa-bubble.fa-line-fixed { background: var(--st-fixed-bg); border-color: var(--st-fixed-bar); border-inline-start: 3px solid var(--st-fixed-bar); }
+.fa-bubble.fa-line-working .fa-bubble-body { color: var(--st-working-fg); font-weight: 600; }
+.fa-bubble.fa-line-fixed .fa-bubble-body { color: var(--st-fixed-fg); font-weight: 600; }
+.fa-bubble.fa-line-working .fa-bubble-meta, .fa-bubble.fa-line-fixed .fa-bubble-meta { color: var(--ds-ink-2); }

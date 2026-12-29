@@ -866,16 +866,24 @@ async function notifyTechActivity({ ticket, action, actorName }) {
   const name = String(actorName || '').trim() || 'الفني';
   const settings = await domain.getSettings();
   const label = domain.PROBLEM_LABEL[ticket.problem] || '';
-  await db.q(
+  const saved = await db.q(
     `insert into notifications (kind, ticket_id, target_role, title, body, url, sound)
-     values ($1, $2, 'admin', $3, $4, $5, $6)`,
+     values ($1, $2, 'admin', $3, $4, $5, $6)
+     returning id`,
     [spec.kind, ticket.id, spec.title(name, ticket), [ticket.name, label].filter(Boolean).join(' · '),
       `/admin.html?t=${ticket.number}`, settings.sounds.owner]
   );
   // سطر في المحادثة: author_type system عشان ميتحسبش رد من حد، والاسم اسم الفني.
+  // وkind عشان السطر ياخد لون حالته في المحادثة.
   await domain.addMessage(ticket.id, {
     direction: 'out', channel: 'app', authorType: 'system', authorName: name, body: spec.line(name),
+    kind: spec.kind,
   });
+  // الإشعار بيتبعت جوه نفس الطلب، مش مستني مؤقت في الخلفية: على الاستضافة اللي
+  // بتوقف الدالة بعد الرد، الإرسال المؤجل ممكن يتأجل لحد أول طلب تاني — فالحركة
+  // كانت بتوصل متأخرة أو لما حد يعمل تحديث. الإرسال هنا بيضمن إنها توصل في نفس اللحظة.
+  const noteId = saved && saved.rows && saved.rows[0] ? Number(saved.rows[0].id) : null;
+  if (noteId) await push.dispatchPending({ ids: [noteId] }).catch(() => {});
   push.notifyPending();
 }
 

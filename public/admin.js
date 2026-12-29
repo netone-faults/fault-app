@@ -86,6 +86,11 @@
         }
         // البلاغ الجديد وحركة الفني على البلاغ (فتح/بدأ الشغل/قفل) بترن بنفس صوت الإدارة.
         if (ALARM_KINDS[payload.kind] && state.ring) FA.play((state.settings && state.settings.sounds.owner) || 'alarm');
+        // لو البلاغ اللي وصلت حركته مفتوح عندك دلوقتي: الحالة ولونها بيتغيّروا على طول.
+        const techStatus = { tech_working: 'working', tech_fixed: 'fixed' }[payload.kind];
+        if (techStatus && payload.ticketId && state.detail && Number(state.detail.id) === Number(payload.ticketId)) {
+          paintStatus(techStatus);
+        }
         loadTickets(true);
         loadInbox(true);
       }
@@ -131,7 +136,7 @@
       return;
     }
     box.innerHTML = `<div class="fa-list">${state.tickets.map((t) => `
-      <button type="button" class="fa-item" data-id="${t.id}">
+      <button type="button" class="fa-item is-${esc(t.status)}" data-id="${t.id}">
         <span class="fa-item-main">
           <span class="fa-item-title">بلاغ ${esc(t.number)} · ${esc(t.name)}</span>
           <span class="fa-item-meta">${esc(t.problemLabel)} · ${esc(fmtTime(t.createdAt))}${t.technicianName ? ` · ${esc(t.technicianName)}` : ''}${t.source === 'whatsapp' ? ' · واتساب' : ''}</span>
@@ -271,6 +276,27 @@
     renderDetail(state.detail);
   }
 
+  // لون الحالة في البلاغ المفتوح بيتغيّر أول ما حركة الفني توصل (من غير ريفريش).
+  function paintStatus(status) {
+    if (!state.detail || !status) return;
+    state.detail.status = status;
+    const card = $('d-head-card');
+    if (card) card.className = `fa-card fa-card-status is-${status}`;
+    const chipEl = card && card.querySelector('.fa-chip');
+    if (chipEl) {
+      chipEl.className = `fa-chip fa-chip-${status}`;
+      chipEl.textContent = (STATUS[status] || {}).label || status;
+    }
+    const bar = $('d-status');
+    if (bar) {
+      bar.querySelectorAll('[data-status]').forEach((btn) => {
+        const on = btn.dataset.status === status;
+        btn.setAttribute('aria-pressed', String(on));
+        btn.disabled = on;
+      });
+    }
+  }
+
   // نص حالة الرنة اللي تحت زرار «رن»: لسه بيرن، رد، قفل، ولا خلص وقتها.
   function ringHint(ticket) {
     const r = ticket && ticket.ring;
@@ -302,7 +328,7 @@
       `<button type="button" class="fa-statusbtn" data-status="${key}" aria-pressed="${ticket.status === key}" ${ticket.status === key ? 'disabled' : ''}>${esc(STATUS[key].label)}</button>`).join('');
 
     $('ticket-detail').innerHTML = `
-      <div class="fa-card">
+      <div class="fa-card fa-card-status is-${esc(ticket.status)}" id="d-head-card">
         <div class="fa-card-head">
           <div>
             <p class="fa-kicker">بلاغ رقم</p>

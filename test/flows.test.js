@@ -1219,3 +1219,78 @@ test('الرنة اللي خلص وقتها مبتفضلش ترن على الف�
   const after = await call('/api/tech/rings/pending', { cookie: techCookies.samy });
   assert.equal(after.body.ring, null, 'الرنة القديمة مش بتفضل ترن');
 });
+
+// ============ «بدأت الشغل» بيوصل زي «قفلت العطل» ============
+// الحركة لازم تتبعت في نفس الطلب (مش مستنية مؤقت في الخلفية بيتوه على الاستضافة)،
+// وكل إشعار بتاجه لوحده عشان الموبايل مايستبدلش اللي قبله في صمت (من غير صوت).
+test('«بدأت الشغل»: الإشعار بيتبعت في نفس الطلب وبتاج لوحده زي «قفلت العطل»', async () => {
+  const mk = (path) => {
+    const ecdh = crypto.createECDH('prime256v1');
+    ecdh.generateKeys();
+    return {
+      endpoint: `${process.env.FAKE_PUSH_URL}/push/${path}`,
+      keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') },
+    };
+  };
+  await call('/api/push/subscribe', { method: 'POST', cookie: adminCookie, body: { subscription: mk('admin-tech-activity') } });
+
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل حركة سريعة', phone: '01066554433', line: '614', problem: 'outage' },
+  });
+  const number = created.body.number;
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === number);
+  await call(`/api/admin/tickets/${ticket.id}/assign`, {
+    method: 'POST', cookie: adminCookie, body: { technicianId: techIds.mahmoud },
+  });
+
+  const note = (kind) => db.one(
+    `select id, sent_at, sent_count, attempts from notifications where ticket_id = $1 and kind = $2`, [ticket.id, kind]
+  );
+
+  // «بدأت الشغل» — من غير أي طلب تاني بعدها: لازم تكون اتبعتت خلاص
+  await call(`/api/tech/tickets/${ticket.id}/status`, {
+    method: 'POST', cookie: techCookies.mahmoud, body: { status: 'working' },
+  });
+  const working = await note('tech_working');
+  assert.ok(working, 'لازم يتسجل إشعار «بدأ الشغل»');
+  assert.ok(working.sent_at, 'الإشعار لازم يتبعت في نفس الطلب، مش يستنى طلب تاني');
+  assert.ok(Number(working.sent_count) >= 1, 'الإشعار لازم يوصل لجهاز الإدارة');
+
+  // «قفلت العطل» — نفس الحكاية
+  await call(`/api/tech/tickets/${ticket.id}/status`, {
+    method: 'POST', cookie: techCookies.mahmoud, body: { status: 'fixed' },
+  });
+  const fixed = await note('tech_fixed');
+  assert.ok(fixed.sent_at && Number(fixed.sent_count) >= 1, 'إشعار «قفلت العطل» بيتبعت في نفس الطلب');
+
+  // تاج مختلف لكل إشعار: نفس التاج بيخلّي الموبايل يستبدل الإشعار اللي قبله في صمت
+  const webpush = require('web-push');
+  const realSend = webpush.sendNotification;
+  const payloads = [];
+  webpush.sendNotification = async (sub, payload) => { payloads.push(JSON.parse(payload)); return { statusCode: 201 }; };
+  try {
+    const a = await db.one(
+      `insert into notifications (kind, ticket_id, target_role, title, body, url, sound)
+       values ('tech_opened', $1, 'admin', 'أ', '', '/admin.html', null) returning id`, [ticket.id]
+    );
+    const b = await db.one(
+      `insert into notifications (kind, ticket_id, target_role, title, body, url, sound)
+       values ('tech_working', $1, 'admin', 'ب', '', '/admin.html', null) returning id`, [ticket.id]
+    );
+    await push.dispatchPending({ ids: [Number(a.id), Number(b.id)] });
+  } finally {
+    webpush.sendNotification = realSend;
+  }
+  const tagOf = (title) => [...new Set(payloads.filter((x) => x.title === title).map((x) => x.tag))];
+  assert.equal(tagOf('أ').length, 1, 'الإشعار الأول بيوصل لكل جهاز بتاجه');
+  assert.equal(tagOf('ب').length, 1, 'الإشعار التاني بيوصل لكل جهاز بتاجه');
+  assert.notEqual(tagOf('أ')[0], tagOf('ب')[0], 'كل إشعار بتاجه عشان كل حركة ترن');
+
+  // سطر الحركة في المحادثة معاه نوعه، عشان ياخد لون حالته
+  const detail = await call(`/api/admin/tickets/${ticket.id}`, { cookie: adminCookie });
+  const lines = detail.body.ticket.messages.filter((m) => m.authorType === 'system');
+  const kinds = lines.map((m) => m.kind);
+  assert.ok(kinds.includes('tech_working'), 'سطر «بدأ الشغل» معاه نوعه');
+  assert.ok(kinds.includes('tech_fixed'), 'سطر «قفل البلاغ» معاه نوعه');
+});

@@ -537,6 +537,9 @@ window.FA = (function () {
   // perspective: business = انت الشغل، customer = انت العميل. رسايلك انت بتبقى في ناحية «out».
   // activity: حركة الإدارة (فتح، إرسال لفني، رد، إقفال) — سطور صغيرة في مكانها بالوقت.
   // بتيجي فاضية في صفحة العميل والفني، فشكلهم ما بيتغيرش.
+  // سطور حركة الفني في المحادثة بتاخد لون حالتها (فتح / بدأ الشغل / قفل).
+  const LINE_TONE = { tech_opened: 'opened', tech_working: 'working', tech_fixed: 'fixed' };
+
   function chatThread(messages, { empty = 'لسه مفيش رسايل.', perspective = 'business', me = null, activity = [] } = {}) {
     const list = messages || [];
     const acts = activity || [];
@@ -545,6 +548,8 @@ window.FA = (function () {
       const mine = perspective === 'customer' ? m.direction === 'in' : m.direction === 'out';
       const who = m.authorName || (m.direction === 'in' ? 'العميل' : 'الشغل');
       const chan = m.channel === 'whatsapp' ? ' · واتساب' : m.channel === 'system' ? ' · رد تلقائي' : '';
+      const tone = LINE_TONE[m.kind];
+      const toneClass = tone ? ` fa-line-${tone}` : '';
       const reactions = m.reactions || [];
       const liked = me
         ? reactions.some((r) => r.role === me.role && (me.id == null || Number(r.actorId) === Number(me.id)))
@@ -552,7 +557,7 @@ window.FA = (function () {
       const quote = m.replyTo
         ? `<p class="fa-quote">رد على ${esc(m.replyTo.author || 'رسالة')}: ${esc(m.replyTo.body)}</p>`
         : '';
-      return `<div class="fa-bubble fa-bubble-${mine ? 'out' : 'in'}" data-msg="${Number(m.id)}">
+      return `<div class="fa-bubble fa-bubble-${mine ? 'out' : 'in'}${toneClass}" data-msg="${Number(m.id)}">
         ${quote}
         <p class="fa-bubble-body">${esc(m.body)}</p>
         <p class="fa-bubble-meta">${esc(who)} · ${esc(fmtTime(m.at))}${esc(chan)}</p>

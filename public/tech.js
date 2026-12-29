@@ -482,7 +482,7 @@
     ).join('');
 
     $('ticket-detail').innerHTML = `
-      <div class="fa-card">
+      <div class="fa-card fa-card-status is-${esc(ticket.status)}">
         <div class="fa-card-head">
           <div>
             <p class="fa-kicker">بلاغ رقم</p>

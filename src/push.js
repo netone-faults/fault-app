@@ -106,7 +106,10 @@ async function dispatchPending({ limit = 50, ids = null } = {}) {
       sound: note.sound || null,
       // الإعجاب إشعار هادي: بيوصّل التحديث على طول من غير صوت ولا رنة.
       quiet: note.kind === 'ticket_reaction',
-      tag: note.ticket_id ? `ticket-${note.ticket_id}` : `${note.kind}-${note.id}`,
+      // تاج لكل إشعار لوحده: التاج المشترك بين إشعارات نفس البلاغ بيخلّي الموبايل
+      // يستبدل اللي قبله في صمت (من غير صوت ولا اهتزاز)، فالحركة الجديدة زي
+      // «بدأت الشغل» كانت بتحصل من غير ما الإدارة تحس بيها. كل إشعار بتاجه = كل حركة بترن.
+      tag: `fa-${note.id}`,
     });
     for (const sub of subs) {
       try {

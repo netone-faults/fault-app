@@ -312,7 +312,7 @@ async function addEvent(ticketId, event) {
 // direction: in = من العميل، out = من الشغل. channel: app | whatsapp | system.
 async function addMessage(ticketId, {
   direction, channel = 'app', authorType = 'customer', authorName = null,
-  body, waMessageId = null, attachmentId = null, replyToId = null, client = null,
+  body, waMessageId = null, attachmentId = null, replyToId = null, client = null, kind = null,
 }) {
   const text = String(body || '').trim();
   if (!text) return null;
@@ -323,11 +323,11 @@ async function addMessage(ticketId, {
     parent = row.rows && row.rows[0] ? Number(row.rows[0].id) : null;
   }
   const r = await run(
-    `insert into ticket_messages (ticket_id, direction, channel, author_type, author_name, body, wa_message_id, attachment_id, reply_to_id)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    `insert into ticket_messages (ticket_id, direction, channel, author_type, author_name, body, wa_message_id, attachment_id, reply_to_id, kind)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      on conflict do nothing
      returning *`,
-    [ticketId, direction, channel, authorType, authorName, text, waMessageId, attachmentId, parent]
+    [ticketId, direction, channel, authorType, authorName, text, waMessageId, attachmentId, parent, kind]
   );
   await run('update tickets set updated_at = now() where id = $1', [ticketId]);
   return r.rows[0] || null;
@@ -420,6 +420,8 @@ function serializeMessage(m) {
     channel: m.channel,
     authorType: m.author_type,
     authorName: m.author_name,
+    // نوع الحركة (tech_opened / tech_working / tech_fixed) عشان المحادثة تلوّنها.
+    kind: m.kind || null,
     body: m.body,
     at: m.created_at,
     readByBusiness: Boolean(m.read_by_business_at),
