@@ -677,3 +677,50 @@ test('الفني بيشوف محادثة بلاغه هو بس، وقايمته �
   assert.equal(forbidden.status, 403);
 
 });
+
+// رسالة العميل لازم ترن على موبايل الإدارة والفني حتى لو الصفحة في الخلفية أو مقفولة.
+test('رسالة العميل بتبعت إشعار موبايل للإدارة وللفني المسؤول', async () => {
+  const mkSub = async (cookie, path) => {
+    const ecdh = crypto.createECDH('prime256v1');
+    ecdh.generateKeys();
+    const res = await call('/api/push/subscribe', {
+      method: 'POST', cookie,
+      body: { subscription: {
+        endpoint: `${process.env.FAKE_PUSH_URL}/push/${path}`,
+        keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: crypto.randomBytes(16).toString('base64url') },
+      } },
+    });
+    assert.equal(res.status, 201);
+  };
+  await mkSub(adminCookie, 'admin-device-2');
+  await mkSub(techCookies.mahmoud, 'tech-device');
+
+  const created = await call('/api/public/tickets', {
+    method: 'POST', body: { name: 'عميل التنبيه', phone: '01099887700', line: '706', problem: 'slow' },
+  });
+  const list = await call('/api/admin/tickets', { cookie: adminCookie });
+  const ticket = list.body.tickets.find((t) => t.number === created.body.number);
+  await call(`/api/admin/tickets/${ticket.id}/assign`, { method: 'POST', cookie: adminCookie, body: { technicianId: techIds.mahmoud } });
+
+  fakePushHits = [];
+  const sent = await call(`/api/public/tickets/${created.body.number}/messages`, { method: 'POST', body: { body: 'محتاج الفني يعدي' } });
+  assert.equal(sent.status, 201);
+
+  // الإشعار بيتسجل للاتنين
+  const notes = await db.many(
+    `select target_role, target_id, sound, sent_at from notifications
+      where kind = 'customer_message' and ticket_id = $1 order by id asc`,
+    [ticket.id]
+  );
+  assert.ok(notes.some((n) => n.target_role === 'admin'), 'تنبيه للإدارة');
+  assert.ok(notes.some((n) => n.target_role === 'tech' && Number(n.target_id) === techIds.mahmoud), 'تنبيه للفني');
+
+  // وبيتبعت فعلاً للموبايلات (مش بيتسجل بس)
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.ok(fakePushHits.length >= 2, 'لازم إشعار يوصل لجهاز الإدارة وجهاز الفني');
+  const after = await db.many(
+    `select id, target_role, target_id, sent_count, attempts, last_error, sent_at from notifications where kind = 'customer_message' and ticket_id = $1`,
+    [ticket.id]
+  );
+  assert.ok(after.every((n) => Number(n.sent_count) >= 1), 'كل تنبيه لازم يتبعت ' + JSON.stringify(after));
+});

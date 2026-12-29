@@ -519,29 +519,38 @@ window.FA = (function () {
 
   // تحديث حيّ من غير refresh: بيسأل عن الرسايل الجديدة بس (مش الخيط كله).
   // بيقف خالص والتاب مش ظاهر، وبيبطّأ لو مفيش حركة، عشان ميزحمش السيرفر.
-  function liveMessages({ url, after = 0, onNew, activeMs = 8000, idleMs = 60000 }) {
+  // بيتابع المحادثة لوحدها. التاب المخفي بيفضل بيسأل بس على مهله (مش بيقف خالص)،
+  // وأول ما يرجع ظاهر بيلحق فورًا ويقول اللي فاته.
+  function liveMessages({ url, after = 0, onNew, onCatchup, activeMs = 8000, idleMs = 60000, hiddenMs = 20000 }) {
     let last = Number(after) || 0;
     let timer = null;
     let stopped = false;
     let quiet = 0;
+    let missed = 0;
     const join = () => (url.includes('?') ? '&' : '?');
     function schedule(ms) { clearTimeout(timer); if (!stopped) timer = setTimeout(tick, ms); }
     async function tick() {
       if (stopped) return;
-      if (document.visibilityState === 'hidden') { schedule(idleMs); return; }
+      const hidden = document.visibilityState === 'hidden';
       try {
         const data = await api(`${url}${join()}after=${last}`);
         const fresh = (data && data.messages) || [];
         if (fresh.length) {
           last = fresh[fresh.length - 1].id;
           quiet = 0;
+          if (hidden) missed += fresh.length;
           if (onNew) onNew(fresh);
         } else { quiet += 1; }
       } catch (e) { quiet += 1; }
-      schedule(quiet > 3 ? idleMs : activeMs);
+      schedule(hidden ? hiddenMs : (quiet > 3 ? idleMs : activeMs));
     }
     function onVisible() {
-      if (!stopped && document.visibilityState === 'visible') { clearTimeout(timer); tick(); }
+      if (stopped || document.visibilityState !== 'visible') return;
+      clearTimeout(timer);
+      const caught = missed;
+      missed = 0;
+      if (caught && onCatchup) onCatchup(caught);
+      tick();
     }
     document.addEventListener('visibilitychange', onVisible);
     tick();

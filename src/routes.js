@@ -152,6 +152,17 @@ router.post('/public/tickets/:number/messages', wrap(async (req, res) => {
      values ('customer_message', $1, 'admin', $2, $3, $4, $5)`,
     [ticket.id, `رسالة من ${ticket.name} · بلاغ ${ticket.number}`, body.slice(0, 140), `/admin.html?t=${ticket.number}`, settings.sounds.owner]
   );
+  // الفني المسؤول عن البلاغ بيترن على موبايله هو كمان، مش الإدارة بس.
+  if (ticket.technician_id) {
+    await db.q(
+      `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound)
+       values ('customer_message', $1, 'tech', $2, $3, $4, $5, $6)`,
+      [ticket.id, ticket.technician_id, `رسالة من ${ticket.name} · بلاغ ${ticket.number}`,
+        body.slice(0, 140), `/tech.html?t=${ticket.number}`, settings.sounds.tech]
+    );
+  }
+  // من غير السطر ده الإشعار بيتسجل بس مبيتبعتش، فالموبايل مبيرنش لو الصفحة في الخلفية أو مقفولة.
+  push.notifyPending();
 
   const messages = await domain.listMessages(ticket.id);
   await domain.markMessagesRead(ticket.id, 'customer');

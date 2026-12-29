@@ -220,6 +220,10 @@
           loadTickets(true).catch(() => {});
         }
       },
+      onCatchup: (n) => {
+        if (!state.detail || state.detail.id !== ticket.id) return;
+        toast(n === 1 ? 'وصلت رسالة وانت مش على الصفحة.' : `وصل ${n} رسايل وانت مش على الصفحة.`);
+      },
     });
   }
 
