@@ -1349,12 +1349,21 @@
   });
 
   // ---------------- سجل حركة الإدارة ----------------
+  // رقم البلاغ ← id (من اللستة المحمّلة، أو من أول حركة نفسها).
+  state.byNumber = (number) => {
+    const t = (state.tickets || []).find((x) => String(x.number) === String(number));
+    if (t) return t.id;
+    const row = (state.activity || []).find((a) => String(a.ticketNumber) === String(number));
+    return row && row.ticketId ? row.ticketId : null;
+  };
+
   async function loadActivity() {
     const data = await api('/api/admin/activity?limit=60');
     state.activity = data.activity || [];
     renderActivity();
   }
 
+  // الحركة معروضة بلاغ بلاغ: كل بلاغ سطر واحد، تدوس عليه يفتح كل حركاته.
   function renderActivity() {
     const box = $('activity-list');
     const rows = state.activity || [];
@@ -1362,12 +1371,67 @@
       box.innerHTML = '<p class="fa-empty">لسه مفيش حركة.</p>';
       return;
     }
-    box.innerHTML = `<ul class="fa-timeline">${rows.map((a) => `
+    const groups = new Map();
+    const loose = [];
+    rows.forEach((a) => {
+      if (a.ticketNumber) {
+        if (!groups.has(a.ticketNumber)) groups.set(a.ticketNumber, []);
+        groups.get(a.ticketNumber).push(a);
+      } else loose.push(a);
+    });
+    const groupCards = [...groups.entries()].map(([number, list]) => {
+      const last = list[0];
+      return `<div class="fa-card" data-act-ticket="${esc(number)}">
+        <div class="fa-card-head">
+          <div>
+            <p class="fa-card-title">بلاغ ${esc(number)}${last.ticketName ? ` · ${esc(last.ticketName)}` : ''}</p>
+            <p class="fa-card-sub">${esc(last.label)} · ${esc(last.adminName)} · ${esc(timeShort(last.at))}</p>
+          </div>
+          <span class="fa-chip">${list.length} حركة</span>
+        </div>
+        <div class="fa-stack">
+          <button type="button" class="fa-btn fa-btn-sm" data-act-open="${esc(number)}">كل تحركاته</button>
+        </div>
+        <div class="fa-card" data-act-body="${esc(number)}" hidden></div>
+      </div>`;
+    }).join('');
+
+    const looseCards = loose.length ? `<div class="fa-section">
+      <h2>حركات من غير بلاغ</h2>
+      <div class="fa-card"><ul class="fa-timeline">${loose.map((a) => `
+        <li class="fa-tl-item">
+          <span class="fa-tl-status">${esc(a.adminName)}</span>
+          <span class="fa-tl-time">${esc(a.label)} · ${esc(timeShort(a.at))}</span>
+          ${a.detail ? `<span class="fa-tl-body">${esc(a.detail)}</span>` : ''}
+        </li>`).join('')}</ul></div>
+    </div>` : '';
+
+    box.innerHTML = groupCards + looseCards;
+
+    const tl = (list) => `<ul class="fa-timeline">${list.map((a) => `
       <li class="fa-tl-item">
         <span class="fa-tl-status">${esc(a.adminName)}${a.role === 'tech' ? ' <span class="fa-chip">فني</span>' : ''}</span>
-        <span class="fa-tl-time">${esc(a.label)}${a.ticketNumber ? ` · بلاغ ${esc(a.ticketNumber)}` : ''} · ${esc(timeShort(a.at))}</span>
+        <span class="fa-tl-time">${esc(a.label)} · ${esc(timeShort(a.at))}</span>
         ${a.detail ? `<span class="fa-tl-body">${esc(a.detail)}</span>` : ''}
       </li>`).join('')}</ul>`;
+
+    box.querySelectorAll('[data-act-open]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const number = btn.dataset.actOpen;
+        const body = box.querySelector(`[data-act-body="${number}"]`);
+        if (!body) return;
+        if (!body.hidden) { body.hidden = true; btn.textContent = 'كل تحركاته'; return; }
+        body.hidden = false;
+        btn.textContent = 'اقفل';
+        body.innerHTML = '<p class="fa-empty">بيحمّل…</p>';
+        try {
+          const data = await api(`/api/admin/tickets/${state.byNumber(number)}/activity`);
+          body.innerHTML = tl(data.activity || []);
+        } catch (e) {
+          body.innerHTML = '<p class="fa-empty">مش قادر أجيب حركة البلاغ.</p>';
+        }
+      });
+    });
   }
 
   $('activity-refresh').addEventListener('click', () => {

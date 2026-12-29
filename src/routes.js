@@ -887,6 +887,14 @@ router.delete('/admin/admins/:id', wrap(async (req, res) => {
 }));
 
 // سجل حركة الإدارة — اللي بيظهر في الإعدادات، ومين عمل إيه على أي بلاغ.
+// كل حركة بلاغ واحد (لما تدوس على البلاغ في تاب الحركات).
+router.get('/admin/tickets/:id/activity', wrap(async (req, res) => {
+  const ticket = await domain.getTicketById(req.params.id);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  const rows = await domain.listActivityForTicket(ticket.id, { limit: 200 });
+  res.json({ ticket: { id: Number(ticket.id), number: ticket.number, name: ticket.name }, activity: domain.serializeActivity(rows) });
+}));
+
 router.get('/admin/activity', wrap(async (req, res) => {
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
   const rows = await domain.listActivityAll({ limit });

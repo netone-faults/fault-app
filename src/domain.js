@@ -171,6 +171,7 @@ const ACTIVITY_LABEL = {
   tech_note: 'الفني كتب ملاحظة',
   tech_audio: 'الفني سجّل صوت',
   tech_act: 'الفني حرّك البلاغ',
+  event: 'حركة على البلاغ',
 };
 
 async function logActivity({ adminId = null, adminName, ticketId = null, ticketNumber = null, action, detail = null }) {
@@ -216,10 +217,12 @@ async function listActivity({ limit = 50, ticketId = null } = {}) {
 // سجل الحركة للكل: الإدارة والفنيين مع بعض، الأحدث الأول.
 async function listActivityAll({ limit = 60 } = {}) {
   const adminRows = await db.many(
-    'select * from admin_activity order by created_at desc, id desc limit $1', [limit]
+    `select a.*, t.name as ticket_name from admin_activity a
+       left join tickets t on t.id = a.ticket_id
+      order by a.created_at desc, a.id desc limit $1`, [limit]
   );
   const techRows = await db.many(
-    `select e.id, e.type, e.status, e.body, e.actor_name, e.created_at, t.number
+    `select e.id, e.type, e.status, e.body, e.actor_name, e.created_at, t.number, t.id as ticket_id, t.name as ticket_name
        from ticket_events e join tickets t on t.id = e.ticket_id
       where e.actor_type = 'technician'
       order by e.created_at desc, e.id desc limit $1`, [limit]
@@ -234,14 +237,42 @@ async function listActivityAll({ limit = 60 } = {}) {
       admin_name: r.actor_name || 'فني',
       action: techAction(r),
       detail: r.type === 'status' ? (STATUS_LABEL[r.status] || r.status || null) : (r.body || null),
-      ticket_id: null,
+      ticket_id: r.ticket_id,
       ticket_number: r.number,
+      ticket_name: r.ticket_name || null,
       created_at: r.created_at,
       role: 'tech',
     })),
   ];
   merged.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   return merged.slice(0, limit);
+}
+
+// كل حركة بلاغ واحد: الإدارة + الفنيين + العميل، الأقدم الأول.
+async function listActivityForTicket(ticketId, { limit = 200 } = {}) {
+  const adminRows = await db.many(
+    'select * from admin_activity where ticket_id = $1 order by created_at asc, id asc limit $2',
+    [ticketId, limit]
+  );
+  const eventRows = await db.many(
+    `select e.id, e.type, e.status, e.body, e.actor_type, e.actor_name, e.created_at
+       from ticket_events e where e.ticket_id = $1
+      order by e.created_at asc, e.id asc limit $2`, [ticketId, limit]
+  );
+  const rows = [
+    ...adminRows.map((r) => ({ ...r, role: 'admin' })),
+    ...eventRows.map((r) => ({
+      id: r.id,
+      admin_name: r.actor_name || (r.actor_type === 'customer' ? 'العميل' : r.actor_type === 'technician' ? 'فني' : 'النظام'),
+      action: r.actor_type === 'technician' ? (r.type === 'status' ? 'tech_status' : r.type === 'note' ? 'tech_note' : r.type === 'audio' ? 'tech_audio' : 'tech_act') : 'event',
+      detail: r.type === 'status' ? (STATUS_LABEL[r.status] || r.status || null) : (r.body || null),
+      ticket_number: null,
+      created_at: r.created_at,
+      role: r.actor_type === 'technician' ? 'tech' : r.actor_type,
+    })),
+  ];
+  rows.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+  return rows.slice(0, limit);
 }
 
 function serializeActivity(rows = []) {
@@ -253,6 +284,7 @@ function serializeActivity(rows = []) {
     detail: r.detail || null,
     ticketId: r.ticket_id ? Number(r.ticket_id) : null,
     ticketNumber: r.ticket_number == null ? null : Number(r.ticket_number),
+    ticketName: r.ticket_name || null,
     role: r.role || 'admin',
     at: r.created_at,
   }));
@@ -772,7 +804,7 @@ module.exports = {
   ACTIVITY_LABEL, logActivity, logOpened, listActivity, serializeActivity,
   createTicket, addEvent, addAttachment, addNotification,
   getTicketByNumber, getTicketById, ticketWithDetails, findOpenTicketByPhone, buildHistory,
-  addMessage, listMessages, markMessagesRead, serializeMessage, listActivityAll,
+  addMessage, listMessages, markMessagesRead, serializeMessage, listActivityAll, listActivityForTicket,
   serializeTicket, serializePublicTicket, changeStatus, assignTicket, listTickets,
   toggleReaction, listReactions, serializeReactions,
 };
