@@ -90,18 +90,32 @@
     return ok;
   }
 
+  // إذن التنبيهات بيتطلب في نفس الضغطة اللي بيبعت بيها البلاغ،
+  // عشان العميل ميعملش خطوة زيادة ولا يكتب رقمه تاني.
+  async function askForAlerts() {
+    try {
+      if (!FA.pushSupported()) return false;
+      if (Notification.permission === 'granted') return true;
+      if (Notification.permission === 'denied') return false;
+      const answer = await Notification.requestPermission();
+      return answer === 'granted';
+    } catch (e) { return false; }
+  }
+
   const submitBtn = $('submit-report');
   submitBtn.addEventListener('click', async () => {
     clearErrors();
     if (!validate()) return;
+    const alertsOn = await askForAlerts();
     submitBtn.disabled = true;
     submitBtn.textContent = 'بيبعت…';
     try {
+      const phoneEntered = $('f-phone').value.trim();
       const result = await api('/api/public/tickets', {
         method: 'POST',
         body: {
           name: $('f-name').value.trim(),
-          phone: $('f-phone').value.trim(),
+          phone: phoneEntered,
           line: $('f-line').value.trim(),
           problem,
           note: $('f-note').value.trim(),
@@ -109,7 +123,9 @@
         },
       });
       rememberNumber(result.number);
-      showDone(result.number, result.reply);
+      try { localStorage.setItem('fa-phone-' + result.number, phoneEntered); } catch (e) { /* ignore */ }
+      if (alertsOn) FA.subscribeTicketPush({ number: result.number, phone: phoneEntered }).catch(() => {});
+      showDone(result.number, result.reply, alertsOn);
     } catch (err) {
       if (err.data && err.data.errors) {
         Object.keys(err.data.errors).forEach((field) => setError(field, err.data.errors[field]));
@@ -124,7 +140,7 @@
     }
   });
 
-  function showDone(number, reply) {
+  function showDone(number, reply, alertsOn) {
     $('done-number').textContent = number;
     const replyEl = $('done-reply');
     const text = String(reply || '').trim();
@@ -135,6 +151,13 @@
       <div><dt>نوع العطل</dt><dd>${esc((PROBLEM[problem] || {}).label || '')}</dd></div>
       <div><dt>رقم الخط أو الاشتراك</dt><dd>${esc($('f-line').value.trim())}</dd></div>
       <div><dt>وقت البلاغ</dt><dd>${esc(fmtTime(new Date()))}</dd></div>`;
+    const alertsEl = $('done-alerts');
+    if (alertsEl) {
+      alertsEl.textContent = alertsOn
+        ? 'تمام — هنبعتلك تنبيه على الموبايل أول ما الشغل يرد عليك، حتى لو قافل الصفحة.'
+        : 'لو عايز يوصلك تنبيه على الموبايل لما الشغل يرد، شغّله من صفحة متابعة البلاغ.';
+      alertsEl.hidden = false;
+    }
     $('report-form-wrap').hidden = true;
     $('report-done').hidden = false;
     $('done-track').onclick = () => {
@@ -275,18 +298,31 @@
     const testBtn = $('c-push-test');
     const phone = $('c-push-phone');
     const hint = $('c-push-hint');
+    const block = $('c-push-block');
     if (!btn || !phone) return;
-    // لو العميل شغّلها قبل كده على الجهاز ده، بنجدد الاشتراك في السكات
-    // (كروم بيجدد الاشتراك لوحده أحيانًا، والقديم بيبقى ميت).
+    const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+    const hideCard = () => { if (block) block.hidden = true; };
+
+    // المتصفح مش بيدعم الإشعارات: الكارت ملوش لازمة.
+    if (!FA.pushSupported()) { hideCard(); return; }
+
+    // الإذن مرفوض من إعدادات المتصفح: الزرار مش هيعرف يعمل حاجة، فبنقول له الحل.
+    if (perm === 'denied') {
+      btn.hidden = true;
+      phone.hidden = true;
+      hint.textContent = 'الإشعارات مرفوضة من إعدادات المتصفح. لو عايز يوصلك تنبيه، سمح بالإشعارات للموقع من إعدادات كروم.';
+      return;
+    }
+
+    // الإفتراضي: العميل مش بيعمل حاجة. لو الإذن متسمح والرقم محفوظ من وقت البلاغ،
+    // بنسجّل الجهاز في السكات والكارت بيختفي.
     let saved = null;
     try { saved = localStorage.getItem('fa-phone-' + number); } catch (e) { saved = null; }
-    if (saved && 'Notification' in window && Notification.permission === 'granted') {
+    if (saved && perm === 'granted') {
       phone.value = saved;
       FA.subscribeTicketPush({ number, phone: saved }).then(() => {
-        hint.textContent = 'الإشعارات شغالة على الموبايل ده ✓';
-        btn.hidden = true;
-        if (testBtn) testBtn.hidden = false;
-      }).catch(() => { /* لو فشلت، الزرار ظاهر عادي */ });
+        hideCard();
+      }).catch(() => { /* لو فشلت، الكارت بيفضل ظاهر */ });
     }
     btn.addEventListener('click', async () => {
       const value = phone.value.replace(/[^0-9]/g, '');
