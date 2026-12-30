@@ -31,6 +31,17 @@ function createApp() {
     res.type('text/plain').send(check.challenge);
   });
 
+  // تشخيص محمي بمسار عشوائي: آخر خطأ إرسال واتساب (من غير نص الرسايل).
+  app.get('/webhook/whatsapp/diag-9f3a7c21b5', async (req, res) => {
+    try {
+      const rows = await db.many(
+        `select direction, status, error, created_at from wa_messages
+          where error is not null order by id desc limit 5`
+      );
+      res.json({ errors: rows });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+  });
+
   app.post('/webhook/whatsapp', async (req, res) => {
     const sig = wa.verifySignature(req.rawBody || Buffer.from(''), req.headers['x-hub-signature-256']);
     if (!sig.ok) {
