@@ -151,16 +151,6 @@
       </div>
     </section>
 
-      <!-- بيانات التجربة -->
-      <div class="fa-section">
-        <h2>بيانات التجربة</h2>
-        <p class="lead">امسح البلاغات والرسايل اللي عملناها واحنا بنجرّب، عشان تبدأ نضيف.</p>
-        <div class="fa-card">
-          <p class="fa-hint">هيتمسح كل البلاغات وكل رسايل الواتساب نهائي. الفريق والإعدادات مش هيتأثروا.</p>
-          <button class="fa-btn fa-btn-sm" data-variant="danger" id="clear-test-data">امسح البلاغات والرسايل</button>
-        </div>
-      </div>
-
     <!-- الفريق -->
     <section id="tab-team" hidden>
       <div class="fa-section">
@@ -208,115 +198,139 @@
     <!-- الإعدادات -->
     <section id="tab-settings" hidden>
 
-
-      <!-- الشعار: بيترفع من هنا وبيبان فوق في كل الصفحات -->
-      <div class="fa-section" data-logo-picker hidden>
-        <h2>الشعار</h2>
-        <p class="lead">ارفع شعار الشغل، وهيظهر فوق في كل الصفحات: العميل والفني والإدارة.</p>
-        <div class="fa-card">
-          <div class="fa-logo-preview" data-logo-preview hidden>
-            <img data-logo-img alt="شعار الشغل">
+      <!-- الشعار -->
+      <details class="fa-section fa-acc" data-logo-picker hidden>
+        <summary class="fa-acc-head"><h2>الشعار</h2></summary>
+        <div class="fa-acc-body">
+          <p class="lead">ارفع شعار الشغل، وهيظهر فوق في كل الصفحات: العميل والفني والإدارة.</p>
+          <div class="fa-card">
+            <div class="fa-logo-preview" data-logo-preview hidden>
+              <img data-logo-img alt="شعار الشغل">
+            </div>
+            <p class="fa-hint" data-logo-state>بنجهّز…</p>
+            <div class="fa-row">
+              <label class="fa-btn fa-btn-sm fa-file-label">
+                <span>اختار شعار</span>
+                <input type="file" accept="image/*" class="fa-file-input" data-logo-file>
+              </label>
+              <button class="fa-btn fa-btn-sm" data-variant="ghost" data-logo-remove hidden>شيل الشعار</button>
+            </div>
+            <p class="fa-error" data-logo-error hidden></p>
           </div>
-          <p class="fa-hint" data-logo-state>بنجهّز…</p>
-          <div class="fa-row">
-            <label class="fa-btn fa-btn-sm fa-file-label">
-              <span>اختار شعار</span>
-              <input type="file" accept="image/*" class="fa-file-input" data-logo-file>
-            </label>
-            <button class="fa-btn fa-btn-sm" data-variant="ghost" data-logo-remove hidden>شيل الشعار</button>
-          </div>
-          <p class="fa-error" data-logo-error hidden></p>
         </div>
-      </div>
+      </details>
 
-      <!-- الإدارة: أكتر من أدمن، وكلهم بيشوفوا نفس البلاغات والتنبيهات -->
-      <div class="fa-section">
-        <h2>الإدارة</h2>
-        <p class="lead">أي حد تزوّده هنا بيبقى أدمن زيك بالظبط: بيدخل من نفس شاشة الدخول، ويشوف كل البلاغات والتنبيهات.</p>
-        <div id="admin-list"></div>
-        <div class="fa-card">
-          <p class="fa-label">ضيف أدمن جديد</p>
+      <!-- بيانات الشغل -->
+      <details class="fa-section fa-acc">
+        <summary class="fa-acc-head"><h2>بيانات الشغل</h2></summary>
+        <div class="fa-acc-body">
           <div class="fa-field">
-            <label class="fa-label" for="a-name">الاسم</label>
-            <input class="fa-input" id="a-name" placeholder="مثال: كريم منصور">
+            <label class="fa-label" for="s-biz">اسم الشغل (بيظهر في اللوحة)</label>
+            <input class="fa-input" id="s-biz" placeholder="بلاغات النت">
           </div>
           <div class="fa-field">
-            <label class="fa-label" for="a-user">اسم الدخول (اختياري)</label>
-            <input class="fa-input is-ltr" id="a-user" placeholder="karim">
-            <p class="fa-hint">لو سيبته فاضي، بيدخل باسمه زي ما هو مكتوب فوق.</p>
+            <label class="fa-label" for="s-phone">رقم الواتساب الرسمي</label>
+            <input class="fa-input is-ltr" id="s-phone" type="tel" inputmode="tel" placeholder="01040033383">
           </div>
           <div class="fa-field">
-            <label class="fa-label" for="a-pass">الباسورد</label>
-            <input class="fa-input is-ltr" id="a-pass" type="text" placeholder="6 حروف على الأقل">
+            <label class="fa-label" for="s-reply">الرد التلقائي للعميل</label>
+            <textarea class="fa-input" id="s-reply" rows="3" placeholder="تم استلام العطل، هيتم التواصل معاك في أقرب وقت."></textarea>
+            <p class="fa-hint">ده اللي بيتبعت للعميل على الواتساب، وبيظهرله على الموقع بعد ما يبعت البلاغ.</p>
           </div>
-          <p class="fa-error" id="a-error" hidden></p>
+          <div class="fa-field">
+            <label class="fa-label" for="s-welcome">رسالة الترحيب على واتساب</label>
+            <textarea class="fa-input" id="s-welcome" rows="4" placeholder="أهلاً بيك في نت وان…"></textarea>
+            <p class="fa-hint">بتتبعت مرة واحدة لأي عميل يكلّمك على واتساب ومش بيبلّغ عن عطل. اكتب <span dir="ltr">{link}</span> في المكان اللي عايز لينك التطبيق يظهر فيه.</p>
+          </div>
+          <div class="fa-field">
+            <label class="fa-check"><input type="checkbox" id="s-close-notice"> ابعت رسالة واتساب للعميل لما البلاغ يتقفل</label>
+            <p class="fa-hint">رسالة قصيرة مرة واحدة لكل بلاغ: رقم البلاغ، إن العطل اتصلّح، واسم الفني لو هو اللي قفله، وسطر يقوله يرد لو المشكلة رجعت.</p>
+          </div>
           <div class="fa-stack">
-            <button class="fa-btn" data-variant="primary" id="add-admin">ضيف الأدمن</button>
+            <button class="fa-btn" data-variant="primary" id="save-settings">حفظ</button>
+          </div>
+          <p class="fa-hint" id="wa-state"></p>
+        </div>
+      </details>
+
+      <!-- الإدارة -->
+      <details class="fa-section fa-acc">
+        <summary class="fa-acc-head"><h2>الإدارة</h2></summary>
+        <div class="fa-acc-body">
+          <p class="lead">أي حد تزوّده هنا بيبقى أدمن زيك بالظبط: بيدخل من نفس شاشة الدخول، ويشوف كل البلاغات والتنبيهات.</p>
+          <div id="admin-list"></div>
+          <div class="fa-card">
+            <p class="fa-label">ضيف أدمن جديد</p>
+            <div class="fa-field">
+              <label class="fa-label" for="a-name">الاسم</label>
+              <input class="fa-input" id="a-name" placeholder="مثال: كريم منصور">
+            </div>
+            <div class="fa-field">
+              <label class="fa-label" for="a-user">اسم الدخول (اختياري)</label>
+              <input class="fa-input is-ltr" id="a-user" placeholder="karim">
+              <p class="fa-hint">لو سيبته فاضي، بيدخل باسمه زي ما هو مكتوب فوق.</p>
+            </div>
+            <div class="fa-field">
+              <label class="fa-label" for="a-pass">الباسورد</label>
+              <input class="fa-input is-ltr" id="a-pass" type="text" placeholder="6 حروف على الأقل">
+            </div>
+            <p class="fa-error" id="a-error" hidden></p>
+            <div class="fa-stack">
+              <button class="fa-btn" data-variant="primary" id="add-admin">ضيف الأدمن</button>
+            </div>
           </div>
         </div>
-      </div>
+      </details>
 
-      <div class="fa-section">
-        <h2>تنبيهات الموبايل</h2>
-        <p class="lead">عشان الموبايل يرن وانت مش فاتح الصفحة، أو الشاشة مقفولة.</p>
-        <div class="fa-card">
-          <div class="fa-row">
-            <button class="fa-btn fa-btn-sm" data-variant="primary" id="push-enable">شغّل إشعارات الموبايل</button>
-            <button class="fa-btn fa-btn-sm" data-variant="ghost" id="push-disable">قفل الإشعارات</button>
-            <button class="fa-btn fa-btn-sm" data-variant="ghost" id="push-test">جرّب إشعار</button>
+      <!-- تنبيهات الموبايل -->
+      <details class="fa-section fa-acc">
+        <summary class="fa-acc-head"><h2>تنبيهات الموبايل</h2></summary>
+        <div class="fa-acc-body">
+          <p class="lead">عشان الموبايل يرن وانت مش فاتح الصفحة، أو الشاشة مقفولة.</p>
+          <div class="fa-card">
+            <div class="fa-row">
+              <button class="fa-btn fa-btn-sm" data-variant="primary" id="push-enable">شغّل إشعارات الموبايل</button>
+              <button class="fa-btn fa-btn-sm" data-variant="ghost" id="push-disable">قفل الإشعارات</button>
+              <button class="fa-btn fa-btn-sm" data-variant="ghost" id="push-test">جرّب إشعار</button>
+            </div>
+            <p class="fa-hint" id="push-state">بنجهّز…</p>
+            <p class="fa-hint" id="push-hint" hidden></p>
+            <p class="fa-hint" id="push-detail" hidden></p>
+            <div class="fa-stack" id="push-install-wrap" hidden>
+              <button class="fa-btn fa-btn-sm" data-variant="primary" id="push-install">ثبّت التطبيق على الشاشة الرئيسية</button>
+            </div>
+            <details id="push-help" hidden>
+              <summary class="fa-hint">إزاي أخلي الإشعار يرن بصوت؟</summary>
+              <ol class="fa-hint">
+                <li>الإشعار بيرن بصوت إشعارات الموبايل العادي، مش بنغمة التطبيق. لو الموبايل على صامت أو «عدم الإزعاج» مش هيرن.</li>
+                <li>إعدادات أندرويد ← التطبيقات ← كروم (أو «بلاغات النت» لو مثبّت) ← الإشعارات ← قناة الموقع ← «عاجل» و«يرن».</li>
+                <li>وفي إعدادات البطارية خلّي التطبيق «غير مقيّد»، عشان أندرويد ما يوقفهوش وهو مقفول.</li>
+              </ol>
+            </details>
           </div>
-          <p class="fa-hint" id="push-state">بنجهّز…</p>
-          <p class="fa-hint" id="push-hint" hidden></p>
-          <p class="fa-hint" id="push-detail" hidden></p>
-          <div class="fa-stack" id="push-install-wrap" hidden>
-            <button class="fa-btn fa-btn-sm" data-variant="primary" id="push-install">ثبّت التطبيق على الشاشة الرئيسية</button>
+        </div>
+      </details>
+
+      <!-- أصوات التنبيه -->
+      <details class="fa-section fa-acc">
+        <summary class="fa-acc-head"><h2>أصوات التنبيه</h2></summary>
+        <div class="fa-acc-body">
+          <p class="lead">النغمة دي بتشتغل والتطبيق مفتوح. لما الشاشة مقفولة، الإشعار بيوصل بصوت النظام.</p>
+          <div id="sound-rows"></div>
+        </div>
+      </details>
+
+      <!-- بيانات التجربة -->
+      <details class="fa-section fa-acc">
+        <summary class="fa-acc-head"><h2>بيانات التجربة</h2></summary>
+        <div class="fa-acc-body">
+          <p class="lead">امسح البلاغات والرسايل اللي عملناها واحنا بنجرّب، عشان تبدأ نضيف.</p>
+          <div class="fa-card">
+            <p class="fa-hint">هيتمسح كل البلاغات وكل رسايل الواتساب نهائي. الفريق والإعدادات مش هيتأثروا.</p>
+            <button class="fa-btn fa-btn-sm" data-variant="danger" id="clear-test-data">امسح البلاغات والرسايل</button>
           </div>
-          <details id="push-help" hidden>
-            <summary class="fa-hint">إزاي أخلي الإشعار يرن بصوت؟</summary>
-            <ol class="fa-hint">
-              <li>الإشعار بيرن بصوت إشعارات الموبايل العادي، مش بنغمة التطبيق. لو الموبايل على صامت أو «عدم الإزعاج» مش هيرن.</li>
-              <li>إعدادات أندرويد ← التطبيقات ← كروم (أو «بلاغات النت» لو مثبّت) ← الإشعارات ← قناة الموقع ← «عاجل» و«يرن».</li>
-              <li>وفي إعدادات البطارية خلّي التطبيق «غير مقيّد»، عشان أندرويد ما يوقفهوش وهو مقفول.</li>
-            </ol>
-          </details>
         </div>
-      </div>
-
-      <div class="fa-section">
-        <h2>أصوات التنبيه</h2>
-        <p class="lead">النغمة دي بتشتغل والتطبيق مفتوح. لما الشاشة مقفولة، الإشعار بيوصل بصوت النظام.</p>
-        <div id="sound-rows"></div>
-      </div>
-
-      <div class="fa-section">
-        <h2>بيانات الشغل</h2>
-        <div class="fa-field">
-          <label class="fa-label" for="s-biz">اسم الشغل (بيظهر في اللوحة)</label>
-          <input class="fa-input" id="s-biz" placeholder="بلاغات النت">
-        </div>
-        <div class="fa-field">
-          <label class="fa-label" for="s-phone">رقم الواتساب الرسمي</label>
-          <input class="fa-input is-ltr" id="s-phone" type="tel" inputmode="tel" placeholder="01040003383">
-        </div>
-        <div class="fa-field">
-          <label class="fa-label" for="s-reply">الرد التلقائي للعميل</label>
-          <textarea class="fa-input" id="s-reply" rows="3" placeholder="تم استلام العطل، هيتم التواصل معاك في أقرب وقت."></textarea>
-          <p class="fa-hint">ده اللي بيتبعت للعميل على الواتساب، وبيظهرله على الموقع بعد ما يبعت البلاغ.</p>
-        </div>
-        <div class="fa-field">
-          <label class="fa-label" for="s-welcome">رسالة الترحيب على واتساب</label>
-          <textarea class="fa-input" id="s-welcome" rows="4" placeholder="أهلاً بيك في نت وان…"></textarea>
-          <p class="fa-hint">بتتبعت مرة واحدة لأي عميل يكلّمك على واتساب ومش بيبلّغ عن عطل. اكتب <span dir="ltr">{link}</span> في المكان اللي عايز لينك التطبيق يظهر فيه.</p>
-        </div>
-        <div class="fa-field">
-          <label class="fa-check"><input type="checkbox" id="s-close-notice"> ابعت رسالة واتساب للعميل لما البلاغ يتقفل</label>
-          <p class="fa-hint">رسالة قصيرة مرة واحدة لكل بلاغ: رقم البلاغ، إن العطل اتصلّح، واسم الفني لو هو اللي قفله، وسطر يقوله يرد لو المشكلة رجعت.</p>
-        </div>
-        <div class="fa-stack">
-          <button class="fa-btn" data-variant="primary" id="save-settings">حفظ</button>
-        </div>
-        <p class="fa-hint" id="wa-state"></p>
-      </div>
+      </details>
     </section>
   </main>
 </div>

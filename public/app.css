@@ -660,3 +660,17 @@ body.fa-ring-on { overflow: hidden; }
 .fa-bubble.fa-line-working .fa-bubble-body { color: var(--st-working-fg); font-weight: 600; }
 .fa-bubble.fa-line-fixed .fa-bubble-body { color: var(--st-fixed-fg); font-weight: 600; }
 .fa-bubble.fa-line-working .fa-bubble-meta, .fa-bubble.fa-line-fixed .fa-bubble-meta { color: var(--ds-ink-2); }
+
+
+/* أقسام بتتفتح وتتقفل — الصفحة تفضل قصيرة */
+.fa-acc { border: 1px solid var(--ds-hairline); border-radius: 14px; background: var(--ds-white); padding: 0; overflow: hidden; }
+.fa-acc > summary.fa-acc-head {
+  list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 16px; margin: 0;
+}
+.fa-acc > summary.fa-acc-head::-webkit-details-marker { display: none; }
+.fa-acc > summary.fa-acc-head h2 { margin: 0; }
+.fa-acc > summary.fa-acc-head::after { content: '▾'; font-size: 13px; opacity: .55; }
+.fa-acc[open] > summary.fa-acc-head::after { content: '▴'; }
+.fa-acc > .fa-acc-body { padding: 0 16px 16px; }
+.fa-acc > .fa-acc-body > p.lead { margin-top: 0; }
