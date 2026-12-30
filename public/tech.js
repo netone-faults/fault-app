@@ -578,7 +578,7 @@
     box.innerHTML = '<p class="fa-empty">بجيب…</p>';
     box.hidden = false;
     try {
-      const data = await api(`/api/admin/customer/${encodeURIComponent(state.detail.phone)}`);
+      const data = await api(`/api/tech/customer/${encodeURIComponent(state.detail.phone)}`);
       const others = (data.tickets || []).filter((t) => String(t.number) !== String(state.detail.number));
       box.innerHTML = `<p class="fa-hint">إجمالي بلاغات الرقم ده: ${esc(data.count)}</p>` + (others.length
         ? `<div class="fa-list">${others.map((t) => `<div class="fa-item">

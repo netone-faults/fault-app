@@ -1173,6 +1173,28 @@ router.use('/tech', auth.requireRole('tech'), (req, res, next) => {
   next();
 });
 
+// سجل العميل من صفحة الفني (نفس بيانات الإدارة).
+router.get('/tech/customer/:phone', wrap(async (req, res) => {
+  const intl = domain.normalizePhone(req.params.phone);
+  if (!intl) return bad(res, 'bad_phone');
+  const rows = await db.many(
+    `select t.id, t.number, t.name, t.problem, t.status, t.created_at, t.closed_at, tech.name as technician_name
+       from tickets t left join technicians tech on tech.id = t.technician_id
+      where t.phone = $1 order by t.created_at desc limit 50`,
+    [intl]
+  );
+  res.json({
+    phone: intl,
+    count: rows.length,
+    tickets: rows.map((r) => ({
+      id: Number(r.id), number: r.number, name: r.name, problem: r.problem,
+      problemLabel: domain.PROBLEM_LABEL[r.problem] || r.problem,
+      status: r.status, statusLabel: domain.STATUS_LABEL[r.status] || r.status,
+      createdAt: r.created_at, closedAt: r.closed_at, technicianName: r.technician_name || null,
+    })),
+  });
+}));
+
 // شات الفني مع الإدارة.
 router.get('/tech/chat', wrap(async (req, res) => {
   const user = await auth.currentUser(req);
