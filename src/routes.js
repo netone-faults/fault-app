@@ -554,6 +554,22 @@ router.post('/admin/tickets/:id/assign', wrap(async (req, res) => {
     action: 'assigned', detail: result.technician.name,
   });
   wa.notifyAssigned(result.ticket, result.technician).catch(() => {});
+  // تذكير متكرر للفني كل فترة لحد ما يبدأ الشغل على البلاغ.
+  try {
+    const st = await domain.getSettings();
+    const mins = [10, 20, 30, 45, 60];
+    for (const m of mins) {
+      await db.q(
+        `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound, send_after)
+         values ('tech_reminder', $1, 'tech', $2, $3, $4, $5, $6, now() + make_interval(mins => $7))`,
+        [result.ticket.id, result.technician.id,
+          `تذكير · بلاغ ${result.ticket.number} لسه مستني`,
+          [result.ticket.name, domain.PROBLEM_LABEL[result.ticket.problem]].filter(Boolean).join(' · '),
+          `/tech.html?t=${result.ticket.number}`,
+          (st.sounds && st.sounds.tech) || null, m]
+      );
+    }
+  } catch (err) { console.error('[reminders] schedule failed', err.message); }
   const data = await domain.ticketWithDetails(result.ticket.id);
   res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
 }));

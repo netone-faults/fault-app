@@ -85,6 +85,14 @@ async function dispatchPending({ limit = 50, ids = null } = {}) {
   let sent = 0;
   let failed = 0;
   for (const note of pending) {
+    // تذكير الفني بيتبعت بس لو البلاغ لسه مستني (الفني مابدأش الشغل ولا قفل).
+    if (note.kind === 'tech_reminder' && note.ticket_id) {
+      const t = await db.one('select status from tickets where id = $1', [note.ticket_id]);
+      if (!t || !['new', 'dispatched'].includes(t.status)) {
+        await db.q(`update notifications set sent_at = now(), last_error = 'skipped_handled' where id = $1`, [note.id]);
+        continue;
+      }
+    }
     // العميل مالوش حساب، فاشتراكه مربوط بالبلاغ نفسه مش بمستخدم.
     const table = note.target_role === 'customer' ? 'ticket_subscriptions' : 'push_subscriptions';
     const subs = note.target_role === 'customer'
