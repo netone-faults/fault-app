@@ -1528,6 +1528,23 @@
     btn.addEventListener('click', () => showTab(btn.dataset.tab));
   });
 
+  const clearTestBtn = $('clear-test-data');
+  if (clearTestBtn) {
+    clearTestBtn.addEventListener('click', async () => {
+      if (!confirm('هيتمسح كل البلاغات وكل رسايل الواتساب نهائي. متأكد؟')) return;
+      clearTestBtn.disabled = true;
+      try {
+        await api('/api/admin/test-data/clear', { method: 'POST' });
+        toast('اتمسح ✅');
+        await Promise.all([loadTickets(true).catch(() => {}), loadInbox(true).catch(() => {})]);
+      } catch (e) {
+        toast('المسح ماجاش. جرب تاني.');
+      } finally {
+        clearTestBtn.disabled = false;
+      }
+    });
+  }
+
   function openFromUrl() {
     const params = new URLSearchParams(location.search);
     if (params.get('inbox')) { showTab('inbox'); return; }

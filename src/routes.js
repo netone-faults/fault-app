@@ -1002,6 +1002,18 @@ router.post('/admin/inbox/:id/ignore', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// مسح بيانات التجربة: البلاغات والرسايل كلها (الأدمن بس). مابيمسحش الفريق ولا الإعدادات.
+router.post('/admin/test-data/clear', wrap(async (req, res) => {
+  const tables = ['message_reactions', 'attachments', 'ticket_messages', 'ticket_events', 'ticket_rings',
+    'ticket_subscriptions', 'notifications', 'tickets', 'wa_inbox', 'wa_messages', 'call_requests'];
+  const cleared = {};
+  for (const t of tables) {
+    const r = await db.q(`delete from ${t}`);
+    cleared[t] = r && r.rowCount != null ? r.rowCount : 0;
+  }
+  res.json({ ok: true, cleared });
+}));
+
 router.get('/admin/settings', wrap(async (req, res) => {
   res.json({ settings: await domain.getSettings(), pushConfigured: push.isConfigured(), whatsappConfigured: wa.isConfigured() });
 }));
