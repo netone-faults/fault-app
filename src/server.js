@@ -31,14 +31,6 @@ function createApp() {
     res.type('text/plain').send(check.challenge);
   });
 
-  app.get('/webhook/whatsapp/state-4c1d9e', async (req, res) => {
-    try {
-      const inbox = await db.many(`select status, count(*)::int as n from wa_inbox group by 1`);
-      const msgs = await db.one(`select count(*)::int as n, max(created_at) as last from wa_messages`);
-      res.json({ inbox, msgs });
-    } catch (err) { res.status(500).json({ error: err.message }); }
-  });
-
   app.post('/webhook/whatsapp', async (req, res) => {
     const sig = wa.verifySignature(req.rawBody || Buffer.from(''), req.headers['x-hub-signature-256']);
     if (!sig.ok) {
