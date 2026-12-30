@@ -543,6 +543,23 @@ router.patch('/admin/tickets/:id', wrap(async (req, res) => {
   res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
 }));
 
+// مسح بلاغ واحد نهائي (الأدمن بس).
+router.post('/admin/tickets/:id/delete', wrap(async (req, res) => {
+  const ticket = await domain.getTicketById(req.params.id);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  const id = ticket.id;
+  await db.q('delete from message_reactions where message_id in (select id from ticket_messages where ticket_id = $1)', [id]);
+  await db.q('delete from attachments where ticket_id = $1', [id]);
+  await db.q('delete from ticket_messages where ticket_id = $1', [id]);
+  await db.q('delete from ticket_events where ticket_id = $1', [id]);
+  await db.q('delete from ticket_rings where ticket_id = $1', [id]);
+  await db.q('delete from ticket_subscriptions where ticket_id = $1', [id]);
+  await db.q('delete from notifications where ticket_id = $1', [id]);
+  await db.q('update wa_inbox set ticket_id = null where ticket_id = $1', [id]);
+  await db.q('delete from tickets where id = $1', [id]);
+  res.json({ ok: true });
+}));
+
 router.post('/admin/tickets/:id/assign', wrap(async (req, res) => {
   const user = await auth.currentUser(req);
   const result = await domain.assignTicket(req.params.id, Number(req.body?.technicianId), {

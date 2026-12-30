@@ -321,6 +321,22 @@
       loadTickets(true).catch(() => toast('البحث ماجاش. جرب تاني.'));
     }, 250);
   });
+  document.addEventListener('click', async (ev) => {
+    const btn = ev.target.closest && ev.target.closest('#d-delete');
+    if (!btn) return;
+    if (!state.detail) return;
+    if (!confirm(`هيتمسح البلاغ رقم ${state.detail.number} نهائي. متأكد؟`)) return;
+    btn.disabled = true;
+    try {
+      await api(`/api/admin/tickets/${state.detail.id}/delete`, { method: 'POST' });
+      toast('البلاغ اتمسح ✅');
+      $('tab-ticket').hidden = true;
+      $('tab-tickets').hidden = false;
+      state.detail = null;
+      await loadTickets(true);
+    } catch (e) { toast('المسح ماجاش. جرب تاني.'); btn.disabled = false; }
+  });
+
   $('back-to-list').addEventListener('click', () => {
     FA.stop();
     stopLive();
@@ -590,6 +606,11 @@
         <p class="fa-label">الحالة</p>
         <div class="fa-statusbar" id="d-status">${statusButtons}</div>
         ${closeNoticeRow(ticket)}
+
+        <div class="fa-row" style="margin-top:16px">
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="danger" id="d-delete">امسح البلاغ</button>
+          <span class="fa-hint">مسح نهائي — مش بيرجع.</span>
+        </div>
 
         <p class="fa-label">ملاحظة داخلية (مش بتظهر للعميل)</p>
         <textarea class="fa-input" id="d-note" rows="2" placeholder="مثال: العميل مش بيرد"></textarea>
@@ -1540,6 +1561,19 @@
   document.querySelectorAll('.fa-nav [data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => showTab(btn.dataset.tab));
   });
+
+  const clearAllBtn = $('clear-all-tickets');
+  if (clearAllBtn) {
+    clearAllBtn.addEventListener('click', async () => {
+      if (!confirm('هيتمسح كل البلاغات وكل رسايل الواتساب نهائي. متأكد؟')) return;
+      clearAllBtn.disabled = true;
+      try {
+        await api('/api/admin/test-data/clear', { method: 'POST' });
+        toast('اتمسح ✅');
+        await Promise.all([loadTickets(true).catch(() => {}), loadInbox(true).catch(() => {})]);
+      } catch (e) { toast('المسح ماجاش. جرب تاني.'); } finally { clearAllBtn.disabled = false; }
+    });
+  }
 
   const clearTestBtn = $('clear-test-data');
   if (clearTestBtn) {
