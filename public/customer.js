@@ -74,6 +74,12 @@
       const dial = $('c-dial');
       dial.href = `tel:+${phone}`;
       dial.hidden = false;
+      // نفس الزرار في صفحة المتابعة، عشان العميل يلاقيه وهو بيتابع بلاغه.
+      const tdial = $('t-dial');
+      if (tdial) {
+        tdial.href = `tel:+${phone}`;
+        $('track-call').hidden = false;
+      }
     })
     .catch(() => {});
 
