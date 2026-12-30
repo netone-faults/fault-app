@@ -31,39 +31,8 @@ function createApp() {
     res.type('text/plain').send(check.challenge);
   });
 
-  // تشخيص مؤقت: بيسجل آخر محاولة وصلت من ميتا (مفيش أي بيانات سرية).
-  app.get('/webhook/whatsapp/debug', async (req, res) => {
-    try {
-      const row = await db.one(`select value from settings where key = 'wa_debug'`);
-      const last = await db.many(
-        `select direction, status, error, left(coalesce(body,''), 40) as body, created_at
-           from wa_messages order by id desc limit 5`
-      );
-      const notes = await db.many(
-        `select kind, target_role, target_id, sent_at, delivered_count, last_error, created_at
-           from notifications order by id desc limit 6`
-      );
-      const subs = await db.many(`select role, count(*)::int as n from push_subscriptions group by role`);
-      res.json({ debug: (row && row.value) || null, wa: last, notes, subs });
-    } catch (err) {
-      res.status(500).json({ error: err.message });
-    }
-  });
-
   app.post('/webhook/whatsapp', async (req, res) => {
     const sig = wa.verifySignature(req.rawBody || Buffer.from(''), req.headers['x-hub-signature-256']);
-    try {
-      const info = {
-        at: new Date().toISOString(),
-        sigOk: Boolean(sig.ok),
-        sigSkipped: Boolean(sig.skipped),
-        bytes: (req.rawBody || Buffer.from('')).length,
-        entries: Array.isArray(req.body && req.body.entry) ? req.body.entry.length : null,
-        ua: String(req.headers['user-agent'] || '').slice(0, 60),
-      };
-      await db.q(`insert into settings (key, value) values ('wa_debug', $1::jsonb)
-                  on conflict (key) do update set value = $1::jsonb, updated_at = now()`, [JSON.stringify(info)]);
-    } catch (err) { /* التشخيص مايكسرش الاستقبال */ }
     if (!sig.ok) {
       console.warn('[wa] webhook signature mismatch');
       return res.status(401).send('bad signature');
@@ -71,10 +40,6 @@ function createApp() {
     try {
       const results = await wa.handleWebhook(req.body);
       console.log('[wa] webhook processed', JSON.stringify(results));
-      try {
-        await db.q(`update settings set value = value || $1::jsonb, updated_at = now() where key = 'wa_debug'`,
-                   [JSON.stringify({ results })]);
-      } catch (err) { /* التشخيص مايكسرش الاستقبال */ }
       res.status(200).send('EVENT_RECEIVED');
     } catch (err) {
       console.error('[wa] webhook error', err.message);
