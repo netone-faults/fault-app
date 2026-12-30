@@ -770,7 +770,9 @@ async function assignTicket(ticketId, technicianId, { actorId, actorName }) {
 async function listTickets({ status = null, technicianId = null, limit = 100, q = null } = {}) {
   const params = [];
   const where = [];
-  if (status && status !== 'all') { params.push(status); where.push(`t.status = $${params.length}`); }
+  if (status === 'open') where.push(`t.status <> 'fixed'`);
+  else if (status === 'archive') where.push(`t.status = 'fixed'`);
+  else if (status && status !== 'all') { params.push(status); where.push(`t.status = $${params.length}`); }
   if (technicianId) { params.push(technicianId); where.push(`t.technician_id = $${params.length}`); }
   // بحث برقم البلاغ أو اسم العميل أو رقم الموبايل — عشان البلاغات القديمة تتفتح
   // بالسجل بتاعها من غير ما تلف في القايمة كلها.
