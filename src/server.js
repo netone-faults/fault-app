@@ -78,7 +78,7 @@ function createApp() {
   let lastStaleCheck = 0;
   async function staleCheck() {
     const rows = await db.many(
-      `select t.id, t.number, t.name from tickets t
+      `select t.id, t.number, t.name, t.technician_id from tickets t
         where t.status <> 'fixed' and t.updated_at < now() - interval '4 hours'
           and not exists (select 1 from notifications n
                            where n.kind = 'stale_ticket' and n.ticket_id = t.id
@@ -92,6 +92,15 @@ function createApp() {
         [r.id, `بلاغ ${r.number} لسه مفتوح`, `${r.name || ''} — من غير أي حركة من ٤ ساعات`.trim(),
           `/admin.html?t=${r.number}`]
       );
+      // والفني المسؤول كمان، عشان ما ينساهوش.
+      if (r.technician_id) {
+        await db.q(
+          `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound)
+           values ('stale_ticket', $1, 'tech', $2, $3, $4, $5, null)`,
+          [r.id, r.technician_id, `بلاغ ${r.number} لسه مااتصلحش`,
+            `${r.name || ''} — من غير أي حركة من ٤ ساعات`.trim(), `/tech.html?t=${r.number}`]
+        );
+      }
     }
     return rows.length;
   }

@@ -569,6 +569,29 @@
     } catch (e) { toast('مش قادر أفتح البلاغ.'); }
   }
 
+  document.addEventListener('click', async (ev) => {
+    const hb = ev.target.closest && ev.target.closest('#t-history');
+    if (!hb || !state.detail) return;
+    const box = $('t-history-box');
+    if (!box.hidden) { box.hidden = true; return; }
+    hb.disabled = true;
+    box.innerHTML = '<p class="fa-empty">بجيب…</p>';
+    box.hidden = false;
+    try {
+      const data = await api(`/api/admin/customer/${encodeURIComponent(state.detail.phone)}`);
+      const others = (data.tickets || []).filter((t) => String(t.number) !== String(state.detail.number));
+      box.innerHTML = `<p class="fa-hint">إجمالي بلاغات الرقم ده: ${esc(data.count)}</p>` + (others.length
+        ? `<div class="fa-list">${others.map((t) => `<div class="fa-item">
+            <span class="fa-item-main">
+              <span class="fa-item-title">بلاغ ${esc(t.number)} · ${esc(t.problemLabel)}</span>
+              <span class="fa-item-meta">${esc(t.statusLabel)}</span>
+              <span class="fa-item-meta">${esc(fmtTime(t.createdAt))}</span>
+            </span></div>`).join('')}</div>`
+        : '<p class="fa-empty">مفيش بلاغات تانية للرقم ده.</p>');
+    } catch (e) { box.innerHTML = '<p class="fa-empty">مش قادر أجيب السجل.</p>'; }
+    finally { hb.disabled = false; }
+  });
+
   function renderDetail(ticket) {
     const statusButtons = [['working', 'بدأت الشغل'], ['fixed', 'قفلت العطل']].map(([key, label]) =>
       `<button type="button" class="fa-statusbtn" data-status="${key}" aria-pressed="${ticket.status === key}" ${ticket.status === key ? 'disabled' : ''}>${esc(label)}</button>`
@@ -595,6 +618,11 @@
           <a class="fa-btn fa-btn-sm" href="tel:+${esc(ticket.phone)}">اتصل بالعميل</a>
           <a class="fa-btn fa-btn-sm" href="${FA.waLink(ticket.phone)}" target="_blank" rel="noopener">واتساب</a>
         </div>
+        <div class="fa-row" style="justify-content:space-between;align-items:center;margin-top:12px">
+          <span class="fa-hint">العميل ده بلّغ قبل كده؟</span>
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="ghost" id="t-history">بلاغاته السابقة</button>
+        </div>
+        <div id="t-history-box" hidden></div>
       </div>
 
       <div class="fa-card">
