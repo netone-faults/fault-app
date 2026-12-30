@@ -322,6 +322,19 @@
     }, 250);
   });
   document.addEventListener('click', async (ev) => {
+    const vs = ev.target.closest && ev.target.closest('#d-visit-save');
+    if (vs && state.detail) {
+      const val = $('d-visit').value;
+      vs.disabled = true;
+      try {
+        const payload = val ? new Date(val).toISOString() : '';
+        const data = await api(`/api/admin/tickets/${state.detail.id}/visit`, { method: 'POST', body: { visitAt: payload } });
+        state.detail = Object.assign({}, state.detail, data.ticket);
+        renderDetail(data.ticket);
+        toast(val ? 'الميعاد اتحفظ ✅' : 'الميعاد اتشال.');
+      } catch (e) { toast('الحفظ ماجاش. جرب تاني.'); vs.disabled = false; }
+      return;
+    }
     const hb = ev.target.closest && ev.target.closest('#d-history');
     if (hb && state.detail) {
       const box = $('d-history-box');
@@ -555,6 +568,18 @@
     return d.startsWith('20') && d.length >= 11 ? `+${d}` : d;
   }
 
+  // تحويل وقت الميعاد لصيغة خانة التاريخ (بتوقيت القاهرة).
+  function visitInputValue(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    }).formatToParts(d).reduce((acc, p) => { acc[p.type] = p.value; return acc; }, {});
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour === '24' ? '00' : parts.hour}:${parts.minute}`;
+  }
+
   function phoneHref(phone) {
     const d = String(phone || '').replace(/[^0-9]/g, '');
     if (!d) return '';
@@ -646,6 +671,15 @@
           <button type="button" class="fa-btn fa-btn-sm" data-variant="danger" id="d-delete">امسح البلاغ</button>
           <span class="fa-hint">مسح نهائي — مش بيرجع.</span>
         </div>
+
+        <p class="fa-label">ميعاد زيارة الفني</p>
+        <div class="fa-row">
+          <input class="fa-input" type="datetime-local" id="d-visit" value="${visitInputValue(ticket.visitAt)}">
+          <button type="button" class="fa-btn fa-btn-sm" id="d-visit-save">حفظ الميعاد</button>
+        </div>
+        <p class="fa-hint">${ticket.visitAt
+          ? `هيتبعت للعميل تذكير واتساب قبل الميعاد بساعة.${ticket.visitReminderAt ? ' (اتبعت تذكير)' : ''}`
+          : 'لو حددت ميعاد، العميل هياخد رسالة تذكير قبلها بساعة.'}</p>
 
         <p class="fa-label">ملاحظة داخلية (مش بتظهر للعميل)</p>
         <textarea class="fa-input" id="d-note" rows="2" placeholder="مثال: العميل مش بيرد"></textarea>

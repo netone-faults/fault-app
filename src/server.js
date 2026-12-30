@@ -104,10 +104,40 @@ function createApp() {
     }
     return rows.length;
   }
+  // تذكير العميل بميعاد زيارة الفني قبل الميعاد بساعة (قالب معتمد من ميتا).
+  async function visitReminderCheck() {
+    const rows = await db.many(
+      `select id, number, name, phone, visit_at from tickets
+        where visit_at is not null and visit_reminder_at is null
+          and status <> 'fixed'
+          and visit_at between now() + interval '50 minutes' and now() + interval '70 minutes'
+        limit 10`
+    );
+    for (const r of rows) {
+      const time = new Intl.DateTimeFormat('ar-EG', {
+        timeZone: 'Africa/Cairo', hour: 'numeric', minute: '2-digit',
+      }).format(new Date(r.visit_at));
+      const sent = await wa.sendTemplate(r.phone, {
+        name: 'tech_visit_reminder', lang: 'ar',
+        params: [r.name || 'عميلنا', time], meta: { ticketId: r.id },
+      });
+      await db.q('update tickets set visit_reminder_at = now() where id = $1', [r.id]);
+      if (sent && sent.ok) {
+        await db.q(
+          `insert into notifications (kind, ticket_id, target_role, title, body, url, sound)
+           values ('visit_reminder', $1, 'admin', $2, $3, $4, null)`,
+          [r.id, `تذكير زيارة اتبعت للعميل`, `${r.name || ''} — الميعاد ${time}`, `/admin.html?t=${r.number}`]
+        );
+      }
+    }
+    return rows.length;
+  }
+
   app.use((req, res, next) => {
     if (Date.now() - lastStaleCheck > 15 * 60 * 1000) {
       lastStaleCheck = Date.now();
       staleCheck().catch(() => {});
+      visitReminderCheck().catch(() => {});
     }
     next();
   });

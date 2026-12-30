@@ -612,6 +612,7 @@
           <div><dt>رقم الخط أو الاشتراك</dt><dd>${esc(ticket.line || '—')}</dd></div>
           <div><dt>نوع العطل</dt><dd>${esc(ticket.problemLabel)}</dd></div>
           <div><dt>وقت البلاغ</dt><dd>${esc(fmtTime(ticket.createdAt))}</dd></div>
+          ${ticket.visitAt ? `<div><dt>ميعاد الزيارة</dt><dd>${esc(fmtTime(ticket.visitAt))}</dd></div>` : ''}
         </dl>
         ${ticket.note ? `<p class="fa-quote">${esc(ticket.note)}</p>` : ''}
         <div class="fa-row">

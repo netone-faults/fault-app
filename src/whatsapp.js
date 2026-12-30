@@ -105,6 +105,47 @@ async function sendText(to, body, meta = {}) {
   }
 }
 
+// رسالة قالب (لازم تكون معتمدة من ميتا) — بتستخدم للرسايل اللي النشاط بيبدأها.
+async function sendTemplate(to, { name, lang = 'ar', params = [], meta = {} } = {}) {
+  const c = cfg();
+  const intl = domain.normalizePhone(to);
+  if (!isConfigured() || !intl || !name) return { skipped: true };
+  const payload = {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    type: 'template',
+    template: {
+      name,
+      language: { code: lang },
+      components: params.length
+        ? [{ type: 'body', parameters: params.map((t) => ({ type: 'text', text: String(t) })) }]
+        : [],
+    },
+  };
+  if (/^[A-Za-z]{2}\./.test(intl)) payload.recipient = intl; else payload.to = intl;
+  try {
+    const res = await graphFetch(`${c.phoneNumberId}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => ({}));
+    await db.q(
+      `insert into wa_messages (wa_message_id, direction, phone, type, body, ticket_id, status)
+       values ($1, 'out', $2, 'template', $3, $4, 'sent') on conflict (wa_message_id) do nothing`,
+      [json?.messages?.[0]?.id || null, intl, `قالب: ${name}`, meta.ticketId || null]
+    );
+    return { ok: true, id: json?.messages?.[0]?.id || null };
+  } catch (err) {
+    await db.q(
+      `insert into wa_messages (direction, phone, type, body, ticket_id, status, error)
+       values ('out', $1, 'template', $2, $3, 'failed', $4) on conflict (wa_message_id) do nothing`,
+      [intl, `قالب: ${name}`, meta.ticketId || null, err.message.slice(0, 500)]
+    ).catch(() => {});
+    return { error: err.message };
+  }
+}
+
 async function downloadMedia(mediaId) {
   const meta = await (await graphFetch(mediaId)).json();
   const res = await graphFetch(meta.url);
@@ -557,7 +598,7 @@ async function convertInboxToTicket(id, actor = {}) {
 }
 
 module.exports = {
-  isConfigured, verifyChallenge, verifySignature, handleWebhook, ingestMessage,
+  isConfigured, verifyChallenge, verifySignature, handleWebhook, ingestMessage, sendTemplate,
   sendText, downloadMedia, notifyTicketReceived, notifyAssigned, notifyFixed,
   looksLikeFault, isGreeting,
   inboxThreads, inboxThread, ignoreInbox, replyTo, convertInboxToTicket,

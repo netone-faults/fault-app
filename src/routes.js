@@ -1054,6 +1054,30 @@ router.post('/admin/test-data/clear', wrap(async (req, res) => {
   res.json({ ok: true, cleared });
 }));
 
+// تحديد ميعاد زيارة الفني للعميل.
+router.post('/admin/tickets/:id/visit', wrap(async (req, res) => {
+  const ticket = await domain.getTicketById(req.params.id);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  const raw = String(req.body?.visitAt || '').trim();
+  let when = null;
+  if (raw) {
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return bad(res, 'bad_time');
+    when = d;
+  }
+  await db.q(
+    `update tickets set visit_at = $2, visit_reminder_at = null, updated_at = now() where id = $1`,
+    [ticket.id, when]
+  );
+  await domain.addEvent(ticket.id, {
+    type: 'note',
+    body: when ? `ميعاد زيارة الفني: ${when.toLocaleString('ar-EG', { timeZone: 'Africa/Cairo' })}` : 'اتشال ميعاد الزيارة.',
+    actorType: 'admin', actorName: 'الإدارة', visible: false,
+  });
+  const data = await domain.ticketWithDetails(ticket.id);
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
+}));
+
 // سجل العميل: كل بلاغات نفس رقم الموبايل.
 router.get('/admin/customer/:phone', wrap(async (req, res) => {
   const intl = domain.normalizePhone(req.params.phone);

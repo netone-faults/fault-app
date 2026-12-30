@@ -647,6 +647,8 @@ function serializeTicket(ticket, events = [], technician = null, messages = []) 
     updatedAt: ticket.updated_at,
     dispatchedAt: ticket.dispatched_at,
     closedAt: ticket.closed_at,
+    visitAt: ticket.visit_at || null,
+    visitReminderAt: ticket.visit_reminder_at || null,
     technician: technician ? {
       id: Number(technician.id), name: technician.name, phone: technician.phone,
       presence: technician.presence || null,
