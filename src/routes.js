@@ -557,7 +557,7 @@ router.post('/admin/tickets/:id/assign', wrap(async (req, res) => {
   // تذكير متكرر للفني كل فترة لحد ما يبدأ الشغل على البلاغ.
   try {
     const st = await domain.getSettings();
-    const mins = [10, 20, 30, 45, 60];
+    const mins = [10];
     for (const m of mins) {
       await db.q(
         `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound, send_after)

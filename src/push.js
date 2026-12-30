@@ -87,11 +87,31 @@ async function dispatchPending({ limit = 50, ids = null } = {}) {
   for (const note of pending) {
     // تذكير الفني بيتبعت بس لو البلاغ لسه مستني (الفني مابدأش الشغل ولا قفل).
     if (note.kind === 'tech_reminder' && note.ticket_id) {
-      const t = await db.one('select status from tickets where id = $1', [note.ticket_id]);
-      if (!t || !['new', 'dispatched'].includes(t.status)) {
+      const t = await db.one('select status, technician_id from tickets where id = $1', [note.ticket_id]);
+      // التذكير بيفضل ييجي لحد ما البلاغ يتقفل.
+      if (!t || t.status === 'fixed' || !t.technician_id) {
         await db.q(`update notifications set sent_at = now(), last_error = 'skipped_handled' where id = $1`, [note.id]);
         continue;
       }
+      // بنجدول التذكير اللي بعده (كل ٢٠ دقيقة) طالما البلاغ لسه مفتوح.
+      try {
+        const c = await db.one(
+          `select count(*)::int as n from notifications where kind = 'tech_reminder' and ticket_id = $1`,
+          [note.ticket_id]
+        );
+        if (!c || c.n < 72) {
+          const prev = await db.one(
+            `select title, body, url, sound from notifications where kind = 'tech_reminder' and ticket_id = $1 order by id desc limit 1`,
+            [note.ticket_id]
+          );
+          await db.q(
+            `insert into notifications (kind, ticket_id, target_role, target_id, title, body, url, sound, send_after)
+             values ('tech_reminder', $1, 'tech', $2, $3, $4, $5, $6, now() + interval '20 minutes')`,
+            [note.ticket_id, t.technician_id, prev?.title || 'تذكير ببلاغ لسه مفتوح', prev?.body || null,
+              prev?.url || null, prev?.sound || null]
+          );
+        }
+      } catch (err) { console.error('[reminders] reschedule failed', err.message); }
     }
     // العميل مالوش حساب، فاشتراكه مربوط بالبلاغ نفسه مش بمستخدم.
     const table = note.target_role === 'customer' ? 'ticket_subscriptions' : 'push_subscriptions';
