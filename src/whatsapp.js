@@ -483,7 +483,8 @@ async function replyTo(phone, body) {
   if (!intl) return { error: 'no_phone' };
   const open = await findOpenTicket(intl);
   const res = await sendText(intl, body, { ticketId: open?.id });
-  await db.q(`update wa_inbox set status = 'ignored' where phone = $1 and status = 'new'`, [intl]);
+  // المحادثة تفضل ظاهرة بعد الرد، بس تتعلّم إنها اترد عليها.
+  await db.q(`update wa_inbox set status = 'handled', handled_at = now() where phone = $1 and status = 'new'`, [intl]);
   return res;
 }
 
