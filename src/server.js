@@ -39,7 +39,12 @@ function createApp() {
         `select direction, status, error, left(coalesce(body,''), 40) as body, created_at
            from wa_messages order by id desc limit 5`
       );
-      res.json({ debug: (row && row.value) || null, wa: last });
+      const notes = await db.many(
+        `select kind, target_role, target_id, sent_at, delivered_count, last_error, created_at
+           from notifications order by id desc limit 6`
+      );
+      const subs = await db.many(`select role, count(*)::int as n from push_subscriptions group by role`);
+      res.json({ debug: (row && row.value) || null, wa: last, notes, subs });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
