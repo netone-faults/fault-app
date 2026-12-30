@@ -10,7 +10,7 @@
   }
 
   const state = {
-    user: null, tickets: [], stats: null, filter: 'open', q: '', technicians: [],
+    user: null, tickets: [], stats: null, filter: 'new', q: '', technicians: [],
     admins: [], activity: [], settings: null, detail: null, inbox: [], thread: null,
     seen: new Set(), seeded: false, ring: localStorage.getItem('fa-ring') !== 'off',
     alertTicket: null, timer: null, live: null,
@@ -218,7 +218,7 @@
   $('calls-refresh').addEventListener('click', () => loadCalls());
 
   // ---------------- البلاغات ----------------
-  const FILTERS = [['open', 'الشغّال'], ['new', 'جديد'], ['dispatched', 'تم الإرسال للفني'], ['working', 'جاري العمل'], ['archive', 'الأرشيف'], ['all', 'الكل']];
+  const FILTERS = [['new', 'جديد'], ['open', 'الشغّال'], ['dispatched', 'تم الإرسال للفني'], ['working', 'جاري العمل'], ['archive', 'الأرشيف'], ['all', 'الكل']];
 
   function renderFilters() {
     $('filters').innerHTML = FILTERS.map(([key, label]) =>
