@@ -31,10 +31,12 @@ function shape(row, devices) {
   // قفل الصفحة بعد آخر نبضة = أوفلاين على طول، من غير ما نستنى المدى يخلص.
   const left = Boolean(seenAt && awayAt && awayAt.getTime() >= seenAt.getTime());
   const pageOpen = Boolean(seenAt) && !left && ageMs <= WINDOW_MS;
-  const state = pageOpen ? (pushDevices > 0 ? 'online' : 'no_push') : 'offline';
+  // مقفول الصفحة بس عنده إشعارات مسجلة = متاح: هيرن عادي زي ما يكون أونلاين.
+  const state = pageOpen ? (pushDevices > 0 ? 'online' : 'no_push')
+    : (pushDevices > 0 ? 'ready' : 'offline');
   return {
     state,
-    online: pageOpen,
+    online: pageOpen || pushDevices > 0,
     pageOpen,
     pushDevices,
     lastSeenAt: row ? row.last_seen_at : null,

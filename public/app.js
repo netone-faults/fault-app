@@ -735,6 +735,12 @@ window.FA = (function () {
         hint: 'صفحته مفتوحة دلوقتي، والإشعار هيوصله على موبايله.',
       };
     }
+    if (state === 'ready') {
+      return {
+        cls: 'is-online', label: 'متاح',
+        hint: 'التطبيق مقفول عنده دلوقتي، بس الإشعارات مسجلة على موبايله — هيرن عادي.',
+      };
+    }
     if (state === 'no_push') {
       return {
         cls: 'is-warn', label: 'أونلاين · بدون إشعارات',
