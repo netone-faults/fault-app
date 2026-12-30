@@ -1054,6 +1054,69 @@ router.post('/admin/test-data/clear', wrap(async (req, res) => {
   res.json({ ok: true, cleared });
 }));
 
+// سجل العميل: كل بلاغات نفس رقم الموبايل.
+router.get('/admin/customer/:phone', wrap(async (req, res) => {
+  const intl = domain.normalizePhone(req.params.phone);
+  if (!intl) return bad(res, 'bad_phone');
+  const rows = await db.many(
+    `select t.id, t.number, t.name, t.problem, t.status, t.created_at, t.closed_at, tech.name as technician_name
+       from tickets t left join technicians tech on tech.id = t.technician_id
+      where t.phone = $1 order by t.created_at desc limit 50`,
+    [intl]
+  );
+  res.json({
+    phone: intl,
+    count: rows.length,
+    tickets: rows.map((r) => ({
+      id: Number(r.id), number: r.number, name: r.name, problem: r.problem,
+      problemLabel: domain.PROBLEM_LABEL[r.problem] || r.problem,
+      status: r.status, statusLabel: domain.STATUS_LABEL[r.status] || r.status,
+      createdAt: r.created_at, closedAt: r.closed_at, technicianName: r.technician_name || null,
+    })),
+  });
+}));
+
+// تقرير اليوم — بيندرج كإشعار للإدارة (مرة واحدة في اليوم).
+router.all('/cron/daily-report', wrap(async (req, res) => {
+  const today = await db.one(`select (now() at time zone 'Africa/Cairo')::date::text as d`);
+  const day = today && today.d;
+  const already = await db.one(`select value from settings where key = 'daily_report'`);
+  if (already && already.value && already.value.day === day) {
+    return res.json({ ok: true, skipped: 'already_sent', day });
+  }
+  const stats = await db.one(
+    `select
+       count(*) filter (where (created_at at time zone 'Africa/Cairo')::date = (now() at time zone 'Africa/Cairo')::date)::int as new_today,
+       count(*) filter (where status = 'fixed' and closed_at is not null and (closed_at at time zone 'Africa/Cairo')::date = (now() at time zone 'Africa/Cairo')::date)::int as closed_today,
+       count(*) filter (where status <> 'fixed')::int as open_now
+     from tickets`
+  );
+  const slow = await db.one(
+    `select tech.name, count(*)::int as n,
+            round(avg(extract(epoch from (t.closed_at - t.created_at)) / 60))::int as avg_min
+       from tickets t join technicians tech on tech.id = t.technician_id
+      where t.status = 'fixed' and t.closed_at is not null and t.closed_at > now() - interval '7 days'
+      group by tech.name order by avg_min desc nulls last limit 1`
+  );
+  const parts = [
+    `بلاغات النهاردة: ${stats ? stats.new_today : 0}`,
+    `اتقفلت النهاردة: ${stats ? stats.closed_today : 0}`,
+    `لسه مفتوحة: ${stats ? stats.open_now : 0}`,
+  ];
+  if (slow && slow.name) parts.push(`أبطأ فني الأسبوع: ${slow.name} (متوسط ${slow.avg_min} دقيقة)`);
+  const body = parts.join(' · ');
+  await db.q(
+    `insert into notifications (kind, target_role, title, body, url, sound)
+     values ('daily_report', 'admin', $1, $2, '/admin.html', $3)`,
+    ['تقرير اليوم', body, null]
+  );
+  await db.q(`insert into settings (key, value) values ('daily_report', $1::jsonb)
+              on conflict (key) do update set value = $1::jsonb, updated_at = now()`,
+             [JSON.stringify({ day, at: new Date().toISOString() })]);
+  push.notifyPending();
+  res.json({ ok: true, day, body });
+}));
+
 router.get('/admin/settings', wrap(async (req, res) => {
   res.json({ settings: await domain.getSettings(), pushConfigured: push.isConfigured(), whatsappConfigured: wa.isConfigured() });
 }));

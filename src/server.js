@@ -74,6 +74,35 @@ function createApp() {
     next();
   });
 
+  // بلاغات مفتوحة من غير حركة بقالها ٤ ساعات: تنبيه للإدارة (مرة كل ٦ ساعات للبلاغ).
+  let lastStaleCheck = 0;
+  async function staleCheck() {
+    const rows = await db.many(
+      `select t.id, t.number, t.name from tickets t
+        where t.status <> 'fixed' and t.updated_at < now() - interval '4 hours'
+          and not exists (select 1 from notifications n
+                           where n.kind = 'stale_ticket' and n.ticket_id = t.id
+                             and n.created_at > now() - interval '6 hours')
+        limit 10`
+    );
+    for (const r of rows) {
+      await db.q(
+        `insert into notifications (kind, ticket_id, target_role, title, body, url, sound)
+         values ('stale_ticket', $1, 'admin', $2, $3, $4, null)`,
+        [r.id, `بلاغ ${r.number} لسه مفتوح`, `${r.name || ''} — من غير أي حركة من ٤ ساعات`.trim(),
+          `/admin.html?t=${r.number}`]
+      );
+    }
+    return rows.length;
+  }
+  app.use((req, res, next) => {
+    if (Date.now() - lastStaleCheck > 15 * 60 * 1000) {
+      lastStaleCheck = Date.now();
+      staleCheck().catch(() => {});
+    }
+    next();
+  });
+
   app.use('/api', routes);
 
   const publicDir = path.join(__dirname, '..', 'public');

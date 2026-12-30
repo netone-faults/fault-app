@@ -322,6 +322,34 @@
     }, 250);
   });
   document.addEventListener('click', async (ev) => {
+    const hb = ev.target.closest && ev.target.closest('#d-history');
+    if (hb && state.detail) {
+      const box = $('d-history-box');
+      if (!box.hidden) { box.hidden = true; return; }
+      hb.disabled = true;
+      box.innerHTML = '<p class="fa-empty">بجيب…</p>';
+      box.hidden = false;
+      try {
+        const data = await api(`/api/admin/customer/${encodeURIComponent(state.detail.phone)}`);
+        const others = (data.tickets || []).filter((t) => String(t.number) !== String(state.detail.number));
+        box.innerHTML = `<p class="fa-hint">إجمالي بلاغات الرقم ده: ${esc(data.count)}</p>` + (others.length
+          ? `<div class="fa-list">${others.map((t) => `<button type="button" class="fa-item" data-open-number="${esc(t.number)}">
+              <span class="fa-item-main">
+                <span class="fa-item-title">بلاغ ${esc(t.number)} · ${esc(t.problemLabel)}</span>
+                <span class="fa-item-meta">${esc(t.statusLabel)}${t.technicianName ? ' · ' + esc(t.technicianName) : ''}</span>
+                <span class="fa-item-meta">${esc(fmtTime(t.createdAt))}</span>
+              </span></button>`).join('')}</div>`
+          : '<p class="fa-empty">مفيش بلاغات تانية للرقم ده.</p>');
+        box.querySelectorAll('[data-open-number]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const t = state.tickets.find((x) => String(x.number) === String(btn.dataset.openNumber));
+            if (t) openTicket(t.id);
+          });
+        });
+      } catch (e) { box.innerHTML = '<p class="fa-empty">مش قادر أجيب السجل.</p>'; }
+      finally { hb.disabled = false; }
+      return;
+    }
     const btn = ev.target.closest && ev.target.closest('#d-delete');
     if (!btn) return;
     if (!state.detail) return;
@@ -542,6 +570,13 @@
       `<button type="button" class="fa-statusbtn" data-status="${key}" aria-pressed="${ticket.status === key}" ${ticket.status === key ? 'disabled' : ''}>${esc(STATUS[key].label)}</button>`).join('');
 
     $('ticket-detail').innerHTML = `
+      <div class="fa-card">
+        <div class="fa-row" style="justify-content:space-between;align-items:center">
+          <p class="fa-label" style="margin:0">سجل العميل</p>
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="ghost" id="d-history">بلاغاته السابقة</button>
+        </div>
+        <div id="d-history-box" hidden></div>
+      </div>
       <div class="fa-card fa-card-status is-${esc(ticket.status)}" id="d-head-card">
         <div class="fa-card-head">
           <div>
