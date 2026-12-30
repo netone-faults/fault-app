@@ -62,6 +62,10 @@ function createApp() {
     try {
       const results = await wa.handleWebhook(req.body);
       console.log('[wa] webhook processed', JSON.stringify(results));
+      try {
+        await db.q(`update settings set value = value || $1::jsonb, updated_at = now() where key = 'wa_debug'`,
+                   [JSON.stringify({ results })]);
+      } catch (err) { /* التشخيص مايكسرش الاستقبال */ }
       res.status(200).send('EVENT_RECEIVED');
     } catch (err) {
       console.error('[wa] webhook error', err.message);
