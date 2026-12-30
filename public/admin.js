@@ -104,7 +104,34 @@
     loadCalls();
     refreshPresence().catch(() => {});
     startPolling();
+    startConnWatch();
     openFromUrl();
+  }
+
+  // مؤشر الاتصال: متصل / مش متصل — بيتأكد من السيرفر كل ٢٠ ثانية.
+  let connTimer = null;
+  function setConn(ok) {
+    const chip = $('conn-chip');
+    const word = $('conn-word');
+    if (!chip || !word) return;
+    chip.dataset.state = ok ? 'on' : 'off';
+    word.textContent = ok ? 'متصل' : 'مش متصل';
+    chip.title = ok ? 'متصل بالسيرفر' : 'مفيش اتصال بالسيرفر — شوف النت';
+  }
+  async function pingServer() {
+    try {
+      const res = await fetch('/healthz', { cache: 'no-store' });
+      setConn(res.ok);
+    } catch (e) {
+      setConn(false);
+    }
+  }
+  function startConnWatch() {
+    clearInterval(connTimer);
+    pingServer();
+    connTimer = setInterval(pingServer, 20000);
+    window.addEventListener('online', pingServer);
+    window.addEventListener('offline', () => setConn(false));
   }
 
   function startPolling() {

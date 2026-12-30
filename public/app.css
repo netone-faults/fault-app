@@ -679,3 +679,10 @@ body.fa-ring-on { overflow: hidden; }
 .fa-ticks { font-size: 13px; letter-spacing: -2px; color: #7b8a86; margin-inline-start: 4px; }
 .fa-ticks.is-read { color: #1a9be0; }
 .fa-ticks.is-failed { color: #c0392b; font-weight: 700; }
+
+/* مؤشر الاتصال بالسيرفر */
+.fa-conn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px;
+  background: rgba(255,255,255,.16); color: #fff; font-size: 12px; font-weight: 600; }
+.fa-conn-dot { width: 8px; height: 8px; border-radius: 50%; background: #43d17a; box-shadow: 0 0 0 3px rgba(67,209,122,.25); }
+.fa-conn[data-state="off"] { background: rgba(0,0,0,.22); }
+.fa-conn[data-state="off"] .fa-conn-dot { background: #ff5a4d; box-shadow: 0 0 0 3px rgba(255,90,77,.25); }
