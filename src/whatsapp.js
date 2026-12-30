@@ -305,6 +305,8 @@ async function storeMedia({ ticketId = null, inboxId = null, media, type, name, 
 // أو {inboxId} لو اتحفظت في "رسايل تانية".
 async function ingestMessage(message, contact) {
   const from = domain.normalizePhone(message.from);
+  // رسالة من غير رقم = مش عميل (تحديث حالة أو حمولة ناقصة). منسجلهاش.
+  if (!from) return { skipped: 'no_phone' };
   const waId = message.id;
   if (waId) {
     const existing = await db.one('select id from wa_messages where wa_message_id = $1', [waId]);
@@ -448,7 +450,7 @@ async function inboxThreads({ limit = 100 } = {}) {
             (array_agg(type order by created_at desc))[1] as last_type,
             (array_agg(id order by created_at desc))[1] as last_id
        from wa_inbox
-      where status <> 'ignored'
+      where status <> 'ignored' and phone <> ''
       group by phone
       order by last_at desc
       limit $1`,
@@ -478,6 +480,7 @@ async function ignoreInbox(id) {
 
 async function replyTo(phone, body) {
   const intl = domain.normalizePhone(phone);
+  if (!intl) return { error: 'no_phone' };
   const open = await findOpenTicket(intl);
   const res = await sendText(intl, body, { ticketId: open?.id });
   await db.q(`update wa_inbox set status = 'ignored' where phone = $1 and status = 'new'`, [intl]);
