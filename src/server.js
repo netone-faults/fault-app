@@ -31,21 +31,6 @@ function createApp() {
     res.type('text/plain').send(check.challenge);
   });
 
-  // تشخيص محمي بمسار عشوائي: آخر خطأ إرسال واتساب (من غير نص الرسايل).
-  app.get('/webhook/whatsapp/diag-9f3a7c21b5', async (req, res) => {
-    try {
-      const rows = await db.many(
-        `select direction, status, error, created_at from wa_messages
-          where error is not null order by id desc limit 5`
-      );
-      const diag = await db.one(`select value from settings where key = 'wa_diag'`);
-      const raw = await db.one(`select value from settings where key = 'wa_raw'`);
-      const inbox = await db.many(`select phone, status, count(*)::int as n from wa_inbox group by 1,2 order by 1`);
-      const msgs = await db.many(`select phone, direction, status, count(*)::int as n, max(created_at) as last from wa_messages group by 1,2,3 order by 5 desc`);
-      res.json({ errors: rows, diag: (diag && diag.value) || null, inbox, msgs, raw: (raw && raw.value) || null });
-    } catch (err) { res.status(500).json({ error: err.message }); }
-  });
-
   app.post('/webhook/whatsapp', async (req, res) => {
     const sig = wa.verifySignature(req.rawBody || Buffer.from(''), req.headers['x-hub-signature-256']);
     if (!sig.ok) {
@@ -53,11 +38,6 @@ function createApp() {
       return res.status(401).send('bad signature');
     }
     try {
-      try {
-        await db.q(`insert into settings (key, value) values ('wa_raw', $1::jsonb)
-                    on conflict (key) do update set value = $1::jsonb, updated_at = now()`,
-                   [JSON.stringify({ at: new Date().toISOString(), body: String(req.rawBody || '').slice(0, 1500) })]);
-      } catch (e) { /* ignore */ }
       const results = await wa.handleWebhook(req.body);
       console.log('[wa] webhook processed', JSON.stringify(results));
       res.status(200).send('EVENT_RECEIVED');
