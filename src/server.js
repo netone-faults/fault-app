@@ -39,7 +39,9 @@ function createApp() {
           where error is not null order by id desc limit 5`
       );
       const diag = await db.one(`select value from settings where key = 'wa_diag'`);
-      res.json({ errors: rows, diag: (diag && diag.value) || null });
+      const inbox = await db.many(`select phone, status, count(*)::int as n from wa_inbox group by 1,2 order by 1`);
+      const msgs = await db.many(`select phone, direction, status, count(*)::int as n from wa_messages group by 1,2,3 order by 1`);
+      res.json({ errors: rows, diag: (diag && diag.value) || null, inbox, msgs });
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
 
