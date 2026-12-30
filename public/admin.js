@@ -840,8 +840,13 @@
           <button type="button" class="fa-btn fa-btn-sm" data-variant="ghost" data-ignore="${m.id}">شيلها</button>
         </div>` : '';
       const audio = m.attachment_id ? `<audio class="fa-player" controls preload="none" src="/api/audio/${m.attachment_id}"></audio>` : '';
+      const ticks = inbound ? '' : (m.status === 'read'
+        ? '<span class="fa-ticks is-read" title="اتقريت">✓✓</span>'
+        : m.status === 'delivered' ? '<span class="fa-ticks" title="وصلت">✓✓</span>'
+        : m.status === 'failed' ? '<span class="fa-ticks is-failed" title="مابعتتش">!</span>'
+        : '<span class="fa-ticks" title="اتبعتت">✓</span>');
       return `<div class="fa-card" style="${inbound ? '' : 'background:var(--ds-mint)'}">
-        <p class="fa-kicker">${inbound ? 'من العميل' : 'منك'} · ${esc(fmtTime(m.created_at))}${m.status === 'converted' ? ' · اتحولت لبلاغ' : ''}</p>
+        <p class="fa-kicker">${inbound ? 'من العميل' : 'منك'} · ${esc(fmtTime(m.created_at))} ${ticks}${m.status === 'converted' ? ' · اتحولت لبلاغ' : ''}</p>
         <p class="fa-note fa-msg" style="color:var(--ds-ink)">${esc(text)}</p>${audio}${actions}
       </div>`;
     }).join('') : '<p class="fa-empty">مفيش رسايل في المحادثة دي.</p>';

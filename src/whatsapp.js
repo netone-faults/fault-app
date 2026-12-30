@@ -423,6 +423,21 @@ async function handleWebhook(payload) {
     for (const change of entry.changes || []) {
       const value = change.value || {};
       const contacts = value.contacts || [];
+      // تحديثات حالة الرسايل اللي بعتناها: sent / delivered / read.
+      for (const st of value.statuses || []) {
+        if (!st || !st.id) continue;
+        const next = String(st.status || '');
+        if (!['sent', 'delivered', 'read', 'failed'].includes(next)) continue;
+        try {
+          await db.q(
+            `update wa_messages set status = $2
+              where wa_message_id = $1
+                and (case $2 when 'read' then 3 when 'delivered' then 2 when 'sent' then 1 else 0 end)
+                  > (case status when 'read' then 3 when 'delivered' then 2 when 'sent' then 1 else 0 end)`,
+            [st.id, next]
+          );
+        } catch (err) { console.error('[wa] status update failed', err.message); }
+      }
       for (const message of value.messages || []) {
         const contact = contacts.find((c) => domain.normalizePhone(c.wa_id) === domain.normalizePhone(message.from));
         try {

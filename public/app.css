@@ -674,3 +674,8 @@ body.fa-ring-on { overflow: hidden; }
 .fa-acc[open] > summary.fa-acc-head::after { content: '▴'; }
 .fa-acc > .fa-acc-body { padding: 0 16px 16px; }
 .fa-acc > .fa-acc-body > p.lead { margin-top: 0; }
+
+/* علامات صح على الرسايل الصادرة زي واتساب */
+.fa-ticks { font-size: 13px; letter-spacing: -2px; color: #7b8a86; margin-inline-start: 4px; }
+.fa-ticks.is-read { color: #1a9be0; }
+.fa-ticks.is-failed { color: #c0392b; font-weight: 700; }
