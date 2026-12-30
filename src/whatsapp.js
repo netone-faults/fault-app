@@ -484,7 +484,11 @@ async function replyTo(phone, body) {
   const open = await findOpenTicket(intl);
   const res = await sendText(intl, body, { ticketId: open?.id });
   // المحادثة تفضل ظاهرة بعد الرد، بس تتعلّم إنها اترد عليها.
-  await db.q(`update wa_inbox set status = 'handled', handled_at = now() where phone = $1 and status = 'new'`, [intl]);
+  // لو قاعدة البيانات لسه على الحالة القديمة، بنسجّل الوقت بس — المهم إنها ما تختفيش.
+  await db.q(`update wa_inbox set status = 'handled', handled_at = now() where phone = $1 and status = 'new'`, [intl])
+    .catch(async () => {
+      await db.q(`update wa_inbox set handled_at = now() where phone = $1 and status = 'new'`, [intl]).catch(() => {});
+    });
   return res;
 }
 
