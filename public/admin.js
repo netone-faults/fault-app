@@ -101,6 +101,7 @@
       }
     });
     await Promise.all([loadSettings(), loadTickets(), loadTeam(), loadInbox(true)]);
+    loadCalls();
     refreshPresence().catch(() => {});
     startPolling();
     openFromUrl();
@@ -112,6 +113,7 @@
       if (document.visibilityState !== 'visible') return;
       // الحضور (وعدد الأونلاين فوق) بيتحدّث دايمًا، مهما كانت التابة المفتوحة.
       refreshPresence().catch(() => {});
+      loadCalls();
       // صفحة الفريق مفتوحة: الحضور بس اللي بيتغيّر في مكانه، من غير ما القايمة
       // تترسم تاني (عشان لو بتعدّل بيانات فني مش يتقفل النموذج تحت إيدك).
       if (!$('tab-team').hidden) return;
@@ -167,6 +169,45 @@
     showTab('team');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
+
+  // ---------------- طلبات المكالمة ----------------
+  async function loadCalls() {
+    const card = $('calls-card');
+    const box = $('calls-list');
+    if (!card || !box) return;
+    try {
+      const data = await api('/api/admin/call-requests');
+      const calls = data.calls || [];
+      if (!calls.length) { card.hidden = true; return; }
+      card.hidden = false;
+      box.innerHTML = calls.map((c) => `
+        <div class="fa-card">
+          <div class="fa-card-head">
+            <div>
+              <p class="fa-card-title">${esc(c.name || 'عميل')}</p>
+              <p class="fa-card-sub is-ltr">${esc(c.phone)}</p>
+            </div>
+            <span class="fa-chip">${esc(timeShort(c.at))}</span>
+          </div>
+          ${c.ticketNumber ? `<p class="fa-hint">بلاغ ${esc(c.ticketNumber)}</p>` : ''}
+          ${c.note ? `<p class="fa-hint">${esc(c.note)}</p>` : ''}
+          <div class="fa-row">
+            <a class="fa-btn fa-btn-sm" data-variant="primary" href="tel:+${esc(c.phone)}" data-call-dial="${c.id}">اتصل بيه</a>
+            <button type="button" class="fa-btn fa-btn-sm" data-call-done="${c.id}">اتكلمت معاه</button>
+          </div>
+        </div>`).join('');
+      box.querySelectorAll('[data-call-done]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          try {
+            await api(`/api/admin/call-requests/${btn.dataset.callDone}/called`, { method: 'POST' });
+            await loadCalls();
+          } catch (e) { toast('مش قادر أسجّل المكالمة.'); btn.disabled = false; }
+        });
+      });
+    } catch (e) { /* مش مشكلة: الكارت هيفضل مخفي */ }
+  }
+  $('calls-refresh').addEventListener('click', () => loadCalls());
 
   // ---------------- البلاغات ----------------
   const FILTERS = [['all', 'الكل'], ['new', 'جديد'], ['dispatched', 'تم الإرسال للفني'], ['working', 'جاري العمل'], ['fixed', 'تم الإصلاح']];

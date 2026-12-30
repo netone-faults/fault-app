@@ -27,6 +27,56 @@
 
   window.addEventListener('hashchange', () => showTab(currentTab()));
 
+  // ---------- «كلمني»: طلب مكالمة من غير أي رد آلي ----------
+  function callPhone() {
+    const name = ($('c-name').value || '').trim();
+    const phone = ($('c-phone').value || '').trim();
+    const err = $('c-error');
+    err.hidden = true;
+    if (!/^01[0-9]{9}$/.test(phone.replace(/\D/g, ''))) {
+      err.textContent = 'اكتب رقم موبايل صح (11 رقم يبدأ بـ 01).';
+      err.hidden = false;
+      return;
+    }
+    $('c-call').disabled = true;
+    fetch('/api/public/call-request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ name, phone }),
+    })
+      .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
+      .then(({ ok, data }) => {
+        if (!ok) throw new Error((data && data.error) || 'failed');
+        $('c-done').hidden = false;
+        $('c-call').disabled = true;
+        $('c-call').textContent = 'وصلنا طلبك ✓';
+      })
+      .catch(() => {
+        err.textContent = 'مابعتناش. جرب تاني أو كلمنا على الواتساب.';
+        err.hidden = false;
+        $('c-call').disabled = false;
+      });
+  }
+
+  $('c-call').addEventListener('click', callPhone);
+  // الرقم اللي بيكتبه في نموذج البلاغ بيتنقل لخانة المكالمة لو فاضية.
+  $('f-phone').addEventListener('input', () => {
+    if (!$('c-phone').value.trim()) $('c-phone').value = $('f-phone').value.trim();
+  });
+
+  // زرار «اتصل بينا» بيظهر لو رقم الشغل متسجل.
+  fetch('/api/public/biz', { credentials: 'same-origin' })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      const phone = data && data.phone ? String(data.phone) : '';
+      if (!phone) return;
+      const dial = $('c-dial');
+      dial.href = `tel:+${phone}`;
+      dial.hidden = false;
+    })
+    .catch(() => {});
+
   // ---------- اختيار نوع العطل ----------
   let problem = null;
   const options = $('f-problem');

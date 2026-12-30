@@ -117,6 +117,28 @@
       </div>
     </div>
 
+    <!-- العميل عايز يكلم حد بنفسه -->
+    <div class="fa-section" id="call-card">
+      <h2>محتاج تكلم حد؟</h2>
+      <p class="lead">دوس «كلمني» وموبايل الشغل هيرن عندنا، ونتصل بيك بنفسك — مفيش رد آلي.</p>
+      <div class="fa-card">
+        <div class="fa-field">
+          <label class="fa-label" for="c-name">اسمك</label>
+          <input class="fa-input" id="c-name" autocomplete="name" placeholder="اسمك">
+        </div>
+        <div class="fa-field">
+          <label class="fa-label" for="c-phone">رقم الموبايل</label>
+          <input class="fa-input is-ltr" id="c-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx">
+        </div>
+        <p class="fa-error" id="c-error" hidden></p>
+        <div class="fa-stack">
+          <button type="button" class="fa-btn" data-variant="primary" id="c-call">كلمني</button>
+          <a class="fa-btn" data-variant="ghost" id="c-dial" hidden>اتصل بينا دلوقتي</a>
+        </div>
+        <p class="fa-hint" id="c-done" hidden>وصلنا طلبك، هنكلمك على الرقم ده في أقرب وقت.</p>
+      </div>
+    </div>
+
     <div id="report-done" hidden>
       <div class="fa-section">
         <h2>تم الاستلام</h2>

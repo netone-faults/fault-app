@@ -83,7 +83,74 @@ router.post('/auth/back-to-admin', wrap(async (req, res) => {
 router.get('/public/biz', wrap(async (req, res) => {
   const [settings, logo] = await Promise.all([domain.getSettings(), domain.getLogo()]);
   res.set('Cache-Control', 'no-store');
-  res.json({ business_name: settings.business_name || '', logo: logo || null });
+  res.json({
+    business_name: settings.business_name || '',
+    logo: logo || null,
+    phone: settings.admin_phone || '',
+  });
+}));
+
+// العميل بيدوس «كلمني»: بنسجّل الطلب وبنرن على موبايل الإدارة — من غير أي رد آلي.
+router.post('/public/call-request', wrap(async (req, res) => {
+  const ip = clientIp(req);
+  if (limited(`call:${ip}`, 6, 10 * 60 * 1000)) return res.status(429).json({ error: 'too_many_calls' });
+  const phone = domain.normalizePhone(req.body?.phone);
+  if (!domain.isValidEgyptPhone(phone)) return bad(res, 'bad_phone');
+  const name = String(req.body?.name || '').trim().slice(0, 80) || null;
+  const note = String(req.body?.note || '').trim().slice(0, 300) || null;
+  const number = Number(String(req.body?.ticketNumber || '').replace(/[^0-9]/g, '')) || null;
+  const ticket = number
+    ? await db.one('select id, number from tickets where number = $1', [number])
+    : null;
+
+  // نفس رقم في آخر دقيقتين = نفس الطلب، مش طلب جديد.
+  const dup = await db.one(
+    `select id from call_requests
+      where phone = $1 and created_at > now() - interval '2 minutes' limit 1`, [phone]
+  );
+  if (dup) return res.json({ ok: true, duplicate: true });
+
+  await db.q(
+    `insert into call_requests (name, phone, ticket_id, note) values ($1, $2, $3, $4)`,
+    [name, phone, ticket ? ticket.id : null, note]
+  );
+  const settings = await domain.getSettings();
+  await db.q(
+    `insert into notifications (kind, ticket_id, target_role, title, body, url, sound)
+     values ('call_request', $1, 'admin', $2, $3, '/admin.html?calls=1', $4)`,
+    [ticket ? ticket.id : null,
+      `${name || 'عميل'} عايز يكلمك`,
+      [phone, ticket ? `بلاغ ${ticket.number}` : null, note].filter(Boolean).join(' · ').slice(0, 140),
+      settings.sounds.owner]
+  );
+  push.notifyPending();
+  res.status(201).json({ ok: true });
+}));
+
+// طلبات المكالمة اللي لسه محتاجة رد (للإدارة).
+router.get('/admin/call-requests', wrap(async (req, res) => {
+  const rows = await db.many(
+    `select c.*, t.number as ticket_number from call_requests c
+       left join tickets t on t.id = c.ticket_id
+      where c.called_at is null and c.created_at > now() - interval '12 hours'
+      order by c.created_at desc limit 30`
+  );
+  res.json({
+    calls: rows.map((r) => ({
+      id: Number(r.id), name: r.name, phone: r.phone, note: r.note,
+      ticketNumber: r.ticket_number == null ? null : Number(r.ticket_number),
+      at: r.created_at,
+    })),
+  });
+}));
+
+router.post('/admin/call-requests/:id/called', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  await db.q(
+    'update call_requests set called_at = now(), called_by = $2 where id = $1 and called_at is null',
+    [req.params.id, user.name]
+  );
+  res.json({ ok: true });
 }));
 
 // ================= العملاء (من غير حساب) =================
