@@ -726,6 +726,33 @@ window.FA = (function () {
   // ================= حضور الفني: أونلاين / أوفلاين =================
   // «أونلاين» يعني صفحته مفتوحة دلوقتي والإشعار هيوصله. ولو صفحته مفتوحة بس
   // الإشعارات مقفولة على موبايله، بنقولها صريحة بدل ما نعرضه أونلاين وهو مش هيرن.
+  // ===== مؤشر الاتصال بالسيرفر: متصل / مش متصل =====
+  let connTimer = null;
+  function setConn(ok) {
+    const chip = document.getElementById('conn-chip');
+    const word = document.getElementById('conn-word');
+    if (!chip || !word) return;
+    chip.dataset.state = ok ? 'on' : 'off';
+    word.textContent = ok ? 'متصل' : 'مش متصل';
+    chip.title = ok ? 'متصل بالسيرفر' : 'مفيش اتصال بالسيرفر — شوف النت';
+  }
+  async function pingServer() {
+    try {
+      const res = await fetch('/healthz', { cache: 'no-store' });
+      setConn(res.ok);
+    } catch (e) { setConn(false); }
+  }
+  function startConnWatch() {
+    if (!document.getElementById('conn-chip')) return;
+    clearInterval(connTimer);
+    pingServer();
+    connTimer = setInterval(pingServer, 20000);
+    window.addEventListener('online', pingServer);
+    window.addEventListener('offline', () => setConn(false));
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startConnWatch);
+  else startConnWatch();
+
   function presenceInfo(p) {
     const state = (p && p.state) || 'offline';
     const devices = Number((p && p.pushDevices) || 0);
