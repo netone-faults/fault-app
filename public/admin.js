@@ -1505,7 +1505,7 @@
   });
 
   // ---------------- تابات ----------------
-  const TABS = ['tickets', 'inbox', 'team', 'activity', 'settings'];
+  const TABS = ['tickets', 'inbox', 'team', 'settings'];
   function showTab(name) {
     stopLive();
     TABS.forEach((tab) => { $(`tab-${tab}`).hidden = tab !== name; });
@@ -1518,10 +1518,10 @@
     if (name === 'tickets') loadTickets(true).catch(() => {});
     if (name === 'inbox') loadInbox(false).catch(() => {});
     if (name === 'team') loadTeam().catch(() => {});
-    if (name === 'activity') loadActivity().catch(() => {});
     if (name === 'settings') {
       loadSettings().catch(() => {});
       loadAdmins().catch(() => {});
+      loadActivity().catch(() => {});
     }
   }
   document.querySelectorAll('.fa-nav [data-tab]').forEach((btn) => {
