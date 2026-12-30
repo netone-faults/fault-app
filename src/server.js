@@ -31,8 +31,30 @@ function createApp() {
     res.type('text/plain').send(check.challenge);
   });
 
+  // تشخيص مؤقت: بيسجل آخر محاولة وصلت من ميتا (مفيش أي بيانات سرية).
+  app.get('/webhook/whatsapp/debug', async (req, res) => {
+    try {
+      const row = await db.one(`select value from settings where key = 'wa_debug'`);
+      res.json({ debug: (row && row.value) || null });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.post('/webhook/whatsapp', async (req, res) => {
     const sig = wa.verifySignature(req.rawBody || Buffer.from(''), req.headers['x-hub-signature-256']);
+    try {
+      const info = {
+        at: new Date().toISOString(),
+        sigOk: Boolean(sig.ok),
+        sigSkipped: Boolean(sig.skipped),
+        bytes: (req.rawBody || Buffer.from('')).length,
+        entries: Array.isArray(req.body && req.body.entry) ? req.body.entry.length : null,
+        ua: String(req.headers['user-agent'] || '').slice(0, 60),
+      };
+      await db.q(`insert into settings (key, value) values ('wa_debug', $1::jsonb)
+                  on conflict (key) do update set value = $1::jsonb, updated_at = now()`, [JSON.stringify(info)]);
+    } catch (err) { /* التشخيص مايكسرش الاستقبال */ }
     if (!sig.ok) {
       console.warn('[wa] webhook signature mismatch');
       return res.status(401).send('bad signature');
