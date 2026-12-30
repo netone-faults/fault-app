@@ -120,6 +120,14 @@
       if ($('tab-tickets').hidden) return;
       loadTickets(true).catch(() => {});
     }, 15000);
+
+    // رسايل الواتساب بتظهر لوحدها زي الشات من غير ما تعمل تحديث.
+    clearInterval(state.inboxTimer);
+    state.inboxTimer = setInterval(() => {
+      if (document.visibilityState !== 'visible' || !state.user) return;
+      if (!$('tab-inbox').hidden) loadInbox(true).catch(() => {});
+      if (!$('tab-thread').hidden) refreshThread().catch(() => {});
+    }, 7000);
   }
 
   // رجوع للتاب بعد ما كان في الخلفية: نحدّث الحضور على طول بدل ما نستنى الدورة الجاية.
@@ -775,6 +783,22 @@
     box.querySelectorAll('[data-phone]').forEach((btn) => {
       btn.addEventListener('click', () => openThread(btn.dataset.phone));
     });
+  }
+
+  // تحديث المحادثة المفتوحة من غير ما نمسح اللي بيكتبه.
+  async function refreshThread() {
+    if (!state.thread || !state.thread.phone) return;
+    const phone = state.thread.phone;
+    const box = $('reply-text');
+    const draft = box ? box.value : '';
+    const data = await api(`/api/admin/inbox/${encodeURIComponent(phone)}`);
+    if (!state.thread || state.thread.phone !== phone) return;
+    const before = (state.thread.messages || []).length;
+    const after = (data.messages || []).length;
+    if (after === before) return;
+    state.thread = data;
+    renderThread();
+    if (box) box.value = draft;
   }
 
   async function openThread(phone) {
@@ -1506,6 +1530,7 @@
 
   function openFromUrl() {
     const params = new URLSearchParams(location.search);
+    if (params.get('inbox')) { showTab('inbox'); return; }
     const number = params.get('t');
     if (!number) return;
     const ticket = state.tickets.find((t) => String(t.number) === String(number));

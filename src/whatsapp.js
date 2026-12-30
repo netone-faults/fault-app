@@ -360,6 +360,15 @@ async function ingestMessage(message, contact) {
        values ($1, $2, $3, $4, $5, $6) returning id`,
       [waId || null, from, name, type, text || null, mediaId]
     );
+    // إشعار للإدارة على الموبايل (صوت) إن فيه رسالة واتساب جديدة مش بلاغ.
+    try {
+      const st = await domain.getSettings();
+      await db.q(
+        `insert into notifications (kind, target_role, title, body, url, sound)
+         values ('whatsapp_inbox', 'admin', $1, $2, $3, $4)`,
+        [`رسالة واتساب من ${name}`, String(text || `مرفق ${type}`).slice(0, 140), '/admin.html?inbox=1', (st.sounds && st.sounds.owner) || null]
+      );
+    } catch (err) { console.error('[wa] inbox notification failed', err.message); }
     if (mediaId) {
       try {
         const att = await storeMedia({ inboxId: row.id, media, type, name, durationSeconds: media?.duration });
