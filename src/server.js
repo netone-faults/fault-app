@@ -38,7 +38,8 @@ function createApp() {
         `select direction, status, error, created_at from wa_messages
           where error is not null order by id desc limit 5`
       );
-      res.json({ errors: rows });
+      const diag = await db.one(`select value from settings where key = 'wa_diag'`);
+      res.json({ errors: rows, diag: (diag && diag.value) || null });
     } catch (err) { res.status(500).json({ error: err.message }); }
   });
 

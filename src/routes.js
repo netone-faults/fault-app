@@ -1001,7 +1001,14 @@ router.post('/admin/inbox/:phone/reply', wrap(async (req, res) => {
   if (!body) return bad(res, 'empty_reply');
   if (!wa.isConfigured()) return res.status(409).json({ error: 'whatsapp_not_configured' });
   const result = await wa.replyTo(req.params.phone, body);
-  if (result.error) return res.status(502).json({ error: 'send_failed', detail: result.error });
+  if (result.error) {
+    try {
+      await db.q(`insert into settings (key, value) values ('wa_diag', $1::jsonb)
+                  on conflict (key) do update set value = $1::jsonb, updated_at = now()`,
+                 [JSON.stringify({ at: new Date().toISOString(), param: String(req.params.phone || ''), detail: String(result.error).slice(0, 200) })]);
+    } catch (e) { /* ignore */ }
+    return res.status(502).json({ error: 'send_failed', detail: result.error });
+  }
   res.json({ ok: true, id: result.id || null });
 }));
 
