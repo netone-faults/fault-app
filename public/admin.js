@@ -758,10 +758,18 @@
     badge.hidden = count === 0;
   }
 
+  let lastInboxUnread = null;
   async function loadInbox(silent) {
     const data = await api('/api/admin/inbox');
     state.inbox = data.threads;
     setInboxBadge(data.unread);
+    // رسالة واتساب جديدة والتطبيق مفتوح: نرن بنفس صوت تنبيه الإدارة.
+    const unread = Number(data.unread || 0);
+    if (lastInboxUnread !== null && unread > lastInboxUnread && state.ring) {
+      const sound = (state.settings && state.settings.sounds && state.settings.sounds.owner) || 'alarm';
+      FA.play(sound);
+    }
+    lastInboxUnread = unread;
     if (!$('tab-inbox').hidden || !silent) renderInbox();
   }
 
