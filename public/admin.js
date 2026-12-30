@@ -786,7 +786,7 @@
           <span class="fa-item-meta">${esc(t.last_type === 'audio' ? 'رسالة صوتية' : (t.last_body || 'مرفق'))}</span>
           <span class="fa-item-meta">${esc(timeAgo(t.last_at))}</span>
         </span>
-        <span class="fa-hint is-ltr">+${esc(t.phone)}</span>
+        <span class="fa-hint is-ltr">${/^[A-Za-z]{2}\./.test(t.phone) ? esc(t.phone) : '+' + esc(t.phone)}</span>
       </button>`).join('')}</div>`;
     box.querySelectorAll('[data-phone]').forEach((btn) => {
       btn.addEventListener('click', () => openThread(btn.dataset.phone));
@@ -828,7 +828,7 @@
     const name = (thread.messages.find((m) => m.direction === 'in' && m.name) || {}).name || 'عميل واتساب';
     $('thread-head').innerHTML = `<div class="fa-card">
       <div class="fa-card-head">
-        <div><p class="fa-card-title">${esc(name)}</p><p class="fa-card-sub is-ltr">+${esc(thread.phone)}</p></div>
+        <div><p class="fa-card-title">${esc(name)}</p><p class="fa-card-sub is-ltr">${/^[A-Za-z]{2}\./.test(thread.phone) ? esc(thread.phone) : '+' + esc(thread.phone)}</p></div>
         <a class="fa-btn fa-btn-sm" href="${FA.waLink(thread.phone)}" target="_blank" rel="noopener">واتساب</a>
       </div></div>`;
 

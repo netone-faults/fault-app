@@ -80,13 +80,12 @@ async function sendText(to, body, meta = {}) {
     const res = await graphFetch(`${c.phoneNumberId}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      body: JSON.stringify(Object.assign({
         messaging_product: 'whatsapp',
         recipient_type: 'individual',
-        to: intl,
         type: 'text',
         text: { body, preview_url: false },
-      }),
+      }, /^[A-Za-z]{2}\./.test(intl) ? { recipient: intl } : { to: intl })),
     });
     const json = await res.json().catch(() => ({}));
     await db.q(
@@ -304,7 +303,8 @@ async function storeMedia({ ticketId = null, inboxId = null, media, type, name, 
 // بترجع: {ticketId} لو اتحولت لبلاغ، {appended:true} لو اتضافت على بلاغ مفتوح،
 // أو {inboxId} لو اتحفظت في "رسايل تانية".
 async function ingestMessage(message, contact) {
-  const from = domain.normalizePhone(message.from);
+  // لو العميل عنده اسم مستخدم على واتساب، ميتا ممكن تبعت from_user_id بدل الرقم.
+  const from = domain.normalizePhone(message.from || message.from_user_id || '');
   // رسالة من غير رقم = مش عميل (تحديث حالة أو حمولة ناقصة). منسجلهاش.
   if (!from) return { skipped: 'no_phone' };
   const waId = message.id;
@@ -439,7 +439,11 @@ async function handleWebhook(payload) {
         } catch (err) { console.error('[wa] status update failed', err.message); }
       }
       for (const message of value.messages || []) {
-        const contact = contacts.find((c) => domain.normalizePhone(c.wa_id) === domain.normalizePhone(message.from));
+        const contact = contacts.find((c) => {
+          const a = domain.normalizePhone(c.wa_id || c.user_id || '');
+          const b = domain.normalizePhone(message.from || message.from_user_id || '');
+          return a && a === b;
+        });
         try {
           results.push(await ingestMessage(message, contact));
         } catch (err) {

@@ -35,7 +35,10 @@ const DEFAULT_SETTINGS = {
 
 // يحوّل أي شكل رقم مصري لصيغة E.164 بدون + (201012345678)
 function normalizePhone(input) {
-  let digits = String(input || '').replace(/[^0-9]/g, '');
+  const raw = String(input || '').trim();
+  // معرّف مستخدم واتساب (BSUID) زي EG.2180928446124374 — بنسيبه زي ما هو.
+  if (/^[A-Za-z]{2}\.[A-Za-z0-9]+$/.test(raw)) return raw;
+  let digits = raw.replace(/[^0-9]/g, '');
   if (!digits) return '';
   if (digits.startsWith('00')) digits = digits.slice(2);
   if (digits.startsWith('20')) return digits;
