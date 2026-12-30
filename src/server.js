@@ -35,7 +35,11 @@ function createApp() {
   app.get('/webhook/whatsapp/debug', async (req, res) => {
     try {
       const row = await db.one(`select value from settings where key = 'wa_debug'`);
-      res.json({ debug: (row && row.value) || null });
+      const last = await db.many(
+        `select direction, status, error, left(coalesce(body,''), 40) as body, created_at
+           from wa_messages order by id desc limit 5`
+      );
+      res.json({ debug: (row && row.value) || null, wa: last });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
