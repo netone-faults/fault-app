@@ -1631,34 +1631,30 @@
     btn.addEventListener('click', () => showTab(btn.dataset.tab));
   });
 
-  const clearAllBtn = $('clear-all-tickets');
-  if (clearAllBtn) {
-    clearAllBtn.addEventListener('click', async () => {
-      if (!confirm('هيتمسح كل البلاغات وكل رسايل الواتساب نهائي. متأكد؟')) return;
-      clearAllBtn.disabled = true;
-      try {
-        await api('/api/admin/test-data/clear', { method: 'POST' });
-        toast('اتمسح ✅');
-        await Promise.all([loadTickets(true).catch(() => {}), loadInbox(true).catch(() => {})]);
-      } catch (e) { toast('المسح ماجاش. جرب تاني.'); } finally { clearAllBtn.disabled = false; }
-    });
+  async function clearData(what, btn, message) {
+    if (!confirm(message)) return;
+    btn.disabled = true;
+    try {
+      await api('/api/admin/test-data/clear', { method: 'POST', body: { what } });
+      toast('اتمسح ✅');
+      await Promise.all([loadTickets(true).catch(() => {}), loadInbox(true).catch(() => {})]);
+    } catch (e) { toast('المسح ماجاش. جرب تاني.'); } finally { btn.disabled = false; }
   }
 
-  const clearTestBtn = $('clear-test-data');
-  if (clearTestBtn) {
-    clearTestBtn.addEventListener('click', async () => {
-      if (!confirm('هيتمسح كل البلاغات وكل رسايل الواتساب نهائي. متأكد؟')) return;
-      clearTestBtn.disabled = true;
-      try {
-        await api('/api/admin/test-data/clear', { method: 'POST' });
-        toast('اتمسح ✅');
-        await Promise.all([loadTickets(true).catch(() => {}), loadInbox(true).catch(() => {})]);
-      } catch (e) {
-        toast('المسح ماجاش. جرب تاني.');
-      } finally {
-        clearTestBtn.disabled = false;
-      }
-    });
+  const clearAllBtn = $('clear-all-tickets');
+  if (clearAllBtn) {
+    clearAllBtn.addEventListener('click', () => clearData('tickets', clearAllBtn,
+      'هيتمسح كل البلاغات نهائي (رسايل الواتساب هتفضل). متأكد؟'));
+  }
+  const clearTicketsBtn = $('clear-tickets-only');
+  if (clearTicketsBtn) {
+    clearTicketsBtn.addEventListener('click', () => clearData('tickets', clearTicketsBtn,
+      'هيتمسح كل البلاغات نهائي (رسايل الواتساب هتفضل). متأكد؟'));
+  }
+  const clearWaBtn = $('clear-wa-only');
+  if (clearWaBtn) {
+    clearWaBtn.addEventListener('click', () => clearData('whatsapp', clearWaBtn,
+      'هتتمسح كل رسايل الواتساب نهائي (البلاغات هتفضل). متأكد؟'));
   }
 
   function openFromUrl() {

@@ -1044,14 +1044,32 @@ router.post('/admin/inbox/:id/ignore', wrap(async (req, res) => {
 
 // مسح بيانات التجربة: البلاغات والرسايل كلها (الأدمن بس). مابيمسحش الفريق ولا الإعدادات.
 router.post('/admin/test-data/clear', wrap(async (req, res) => {
-  const tables = ['message_reactions', 'attachments', 'ticket_messages', 'ticket_events', 'ticket_rings',
-    'ticket_subscriptions', 'notifications', 'tickets', 'wa_inbox', 'wa_messages', 'call_requests'];
+  const what = String(req.body?.what || 'all');
   const cleared = {};
-  for (const t of tables) {
-    const r = await db.q(`delete from ${t}`);
-    cleared[t] = r && r.rowCount != null ? r.rowCount : 0;
+  const run = async (sql) => {
+    const r = await db.q(sql);
+    return r && r.rowCount != null ? r.rowCount : 0;
+  };
+  if (what === 'tickets' || what === 'all') {
+    cleared.message_reactions = await run(
+      'delete from message_reactions where message_id in (select id from ticket_messages)'
+    );
+    cleared.attachments = await run('delete from attachments where ticket_id is not null');
+    cleared.ticket_messages = await run('delete from ticket_messages');
+    cleared.ticket_events = await run('delete from ticket_events');
+    cleared.ticket_rings = await run('delete from ticket_rings');
+    cleared.ticket_subscriptions = await run('delete from ticket_subscriptions');
+    cleared.notifications = await run('delete from notifications where ticket_id is not null');
+    await run('update wa_inbox set ticket_id = null where ticket_id is not null');
+    cleared.tickets = await run('delete from tickets');
+    cleared.call_requests = await run('delete from call_requests');
   }
-  res.json({ ok: true, cleared });
+  if (what === 'whatsapp' || what === 'all') {
+    cleared.wa_attachments = await run('delete from attachments where wa_inbox_id is not null');
+    cleared.wa_inbox = await run('delete from wa_inbox');
+    cleared.wa_messages = await run('delete from wa_messages');
+  }
+  res.json({ ok: true, what, cleared });
 }));
 
 // تحديد ميعاد زيارة الفني للعميل.
