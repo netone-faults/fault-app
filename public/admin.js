@@ -1651,6 +1651,18 @@
     clearTicketsBtn.addEventListener('click', () => clearData('tickets', clearTicketsBtn,
       'هيتمسح كل البلاغات نهائي (رسايل الواتساب هتفضل). متأكد؟'));
   }
+  const refreshInboxBtn = $('refresh-inbox');
+  if (refreshInboxBtn) {
+    refreshInboxBtn.addEventListener('click', () => {
+      loadInbox(false).then(() => toast('اتحدّث.')).catch(() => toast('مش قادر أجيب الرسايل.'));
+    });
+  }
+  const clearWaInboxBtn = $('clear-wa-inbox');
+  if (clearWaInboxBtn) {
+    clearWaInboxBtn.addEventListener('click', () => clearData('whatsapp', clearWaInboxBtn,
+      'هتتمسح كل رسايل الواتساب نهائي (البلاغات هتفضل). متأكد؟'));
+  }
+
   const clearWaBtn = $('clear-wa-only');
   if (clearWaBtn) {
     clearWaBtn.addEventListener('click', () => clearData('whatsapp', clearWaBtn,
