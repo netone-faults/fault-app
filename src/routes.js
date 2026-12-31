@@ -189,7 +189,10 @@ router.post('/public/tickets', wrap(async (req, res) => {
   const ticket = await domain.createTicket({
     name: String(name).trim(), phone, line: String(line).trim(), problem,
     note: String(note || '').trim() || null, source: 'web', actorType: 'customer',
+    area: String((req.body && req.body.area) || '').trim() || null,
   });
+  // لو فيه عطل عام مفتوح في نفس المنطقة، البلاغ بيتلزق بيه.
+  await domain.linkToMassOutage(ticket).catch(() => {});
 
   if (photo && photo.data && photo.mime) {
     const buf = Buffer.from(String(photo.data), 'base64');
@@ -1070,6 +1073,45 @@ router.post('/admin/test-data/clear', wrap(async (req, res) => {
     cleared.wa_messages = await run('delete from wa_messages');
   }
   res.json({ ok: true, what, cleared });
+}));
+
+// تحديد/تغيير منطقة البلاغ يدويًا (وللعميل نفسه كمان).
+router.post('/admin/tickets/:id/area', wrap(async (req, res) => {
+  const ticket = await domain.getTicketById(req.params.id);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  const area = String(req.body?.area || '').trim().slice(0, 60) || null;
+  await db.q('update tickets set area = $2, updated_at = now() where id = $1', [ticket.id, area]);
+  if (ticket.customer_id && area) {
+    await db.q('update customers set area = $2 where id = $1', [ticket.customer_id, area]).catch(() => {});
+  }
+  const linked = await domain.linkToMassOutage(Object.assign({}, ticket, { area })).catch(() => null);
+  const data = await domain.ticketWithDetails(ticket.id);
+  res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages), linkedTo: linked ? linked.number : null });
+}));
+
+// عطل عام في منطقة: بلاغ واحد بيتفتح، وأي بلاغ تاني من نفس المنطقة بيتلزق بيه.
+router.post('/admin/mass-outage', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const area = String(req.body?.area || '').trim().slice(0, 60);
+  const note = String(req.body?.note || '').trim().slice(0, 500);
+  if (!area) return bad(res, 'no_area');
+  const ticket = await domain.createTicket({
+    name: `عطل عام — ${area}`,
+    phone: '000000000000',
+    line: null,
+    problem: 'mass',
+    note: note || `عطل عام في منطقة ${area}`,
+    source: 'manual',
+    actorType: 'admin',
+    actorName: user.name,
+    area,
+  });
+  await domain.logActivity({
+    adminId: user.id, adminName: user.name, ticketId: ticket.id, ticketNumber: ticket.number,
+    action: 'created', detail: `عطل عام — ${area}`,
+  });
+  const data = await domain.ticketWithDetails(ticket.id);
+  res.status(201).json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
 }));
 
 // تحديد ميعاد زيارة الفني للعميل.

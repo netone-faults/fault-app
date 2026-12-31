@@ -321,7 +321,51 @@
       loadTickets(true).catch(() => toast('البحث ماجاش. جرب تاني.'));
     }, 250);
   });
+  // فتح عطل عام
+  const massOpenBtn = $('mass-open');
+  if (massOpenBtn) {
+    massOpenBtn.addEventListener('click', () => {
+      $('mass-form').hidden = !$('mass-form').hidden;
+      if (!$('mass-form').hidden) $('mass-area').focus();
+    });
+  }
+  const massCancelBtn = $('mass-cancel');
+  if (massCancelBtn) massCancelBtn.addEventListener('click', () => { $('mass-form').hidden = true; });
+  const massCreateBtn = $('mass-create');
+  if (massCreateBtn) {
+    massCreateBtn.addEventListener('click', async () => {
+      const area = $('mass-area').value.trim();
+      if (!area) { toast('اكتب اسم المنطقة الأول.'); return; }
+      massCreateBtn.disabled = true;
+      try {
+        const data = await api('/api/admin/mass-outage', {
+          method: 'POST', body: { area, note: $('mass-note').value.trim() },
+        });
+        toast(`اتفتح عطل عام رقم ${data.ticket.number} في ${area}`);
+        $('mass-form').hidden = true;
+        $('mass-area').value = '';
+        $('mass-note').value = '';
+        await loadTickets(true);
+        openTicket(data.ticket.id);
+      } catch (e) { toast('ماحصلش. جرب تاني.'); } finally { massCreateBtn.disabled = false; }
+    });
+  }
+
   document.addEventListener('click', async (ev) => {
+    const as = ev.target.closest && ev.target.closest('#d-area-save');
+    if (as && state.detail) {
+      as.disabled = true;
+      try {
+        const data = await api(`/api/admin/tickets/${state.detail.id}/area`, {
+          method: 'POST', body: { area: $('d-area').value.trim() },
+        });
+        state.detail = Object.assign({}, state.detail, data.ticket);
+        renderDetail(data.ticket);
+        toast(data.linkedTo ? `اتربط بالعطل العام رقم ${data.linkedTo}` : 'المنطقة اتحفظت ✅');
+        loadTickets(true).catch(() => {});
+      } catch (e) { toast('الحفظ ماجاش. جرب تاني.'); as.disabled = false; }
+      return;
+    }
     const vs = ev.target.closest && ev.target.closest('#d-visit-save');
     if (vs && state.detail) {
       const val = $('d-visit').value;
@@ -671,6 +715,13 @@
           <button type="button" class="fa-btn fa-btn-sm" data-variant="danger" id="d-delete">امسح البلاغ</button>
           <span class="fa-hint">مسح نهائي — مش بيرجع.</span>
         </div>
+
+        <p class="fa-label">المنطقة / البرج</p>
+        <div class="fa-row">
+          <input class="fa-input" id="d-area" value="${esc(ticket.area || '')}" placeholder="اسم المنطقة">
+          <button type="button" class="fa-btn fa-btn-sm" id="d-area-save">حفظ</button>
+        </div>
+        <p class="fa-hint">${ticket.massId ? 'البلاغ ده متربط بعطل عام مفتوح.' : 'لما تحدد المنطقة، أي عطل عام في نفس المنطقة هيتلزق بيه أوتوماتيك.'}</p>
 
         <p class="fa-label">ميعاد زيارة الفني</p>
         <div class="fa-row">

@@ -111,8 +111,22 @@
           <h2>البلاغات</h2>
           <div class="fa-row">
             <button class="fa-btn fa-btn-sm" data-variant="ghost" id="refresh">تحديث</button>
+            <button class="fa-btn fa-btn-sm" data-variant="primary" id="mass-open">عطل عام</button>
             <button class="fa-btn fa-btn-sm" data-variant="danger" id="clear-all-tickets">مسح الكل</button>
           </div>
+        </div>
+        <div class="fa-card" id="mass-form" hidden>
+          <p class="fa-label">عطل عام في منطقة</p>
+          <input class="fa-input" id="mass-area" placeholder="اسم المنطقة أو البرج" autocomplete="off">
+          <div class="fa-field">
+            <label class="fa-label" for="mass-note">ملاحظة (اختياري)</label>
+            <textarea class="fa-input" id="mass-note" rows="2" placeholder="مثال: كابل مقطوع، الفني في الطريق"></textarea>
+          </div>
+          <div class="fa-row">
+            <button class="fa-btn fa-btn-sm" data-variant="primary" id="mass-create">افتح البلاغ العام</button>
+            <button class="fa-btn fa-btn-sm" data-variant="ghost" id="mass-cancel">إلغاء</button>
+          </div>
+          <p class="fa-hint">أي عميل من نفس المنطقة يبعت بلاغ، هيتلزق بالبلاغ ده وهياخد رسالة إن فيه عطل عام.</p>
         </div>
         <div class="fa-filters" id="filters"></div>
         <div class="fa-search">

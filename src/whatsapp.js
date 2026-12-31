@@ -449,6 +449,15 @@ async function ingestMessage(message, contact) {
     direction: 'in', channel: 'whatsapp', authorType: 'customer', authorName: name,
     body: text || `مرفق ${type}`, waMessageId: waId || null,
   }).catch((err) => console.error('[wa] thread append failed', err.message));
+  // لو فيه عطل عام في نفس المنطقة: نربطه ونقول للعميل.
+  const mass = await domain.linkToMassOutage(ticket).catch(() => null);
+  if (mass) {
+    const msg = `فيه عطل عام في منطقتك (${mass.area}) وفريقنا شغال عليه. رقم بلاغك ${ticket.number}.`;
+    await sendText(from, msg, { ticketId: ticket.id }).catch(() => {});
+    await domain.addMessage(ticket.id, {
+      direction: 'out', channel: 'whatsapp', authorType: 'system', authorName: null, body: msg,
+    }).catch(() => {});
+  }
   if (mediaId) {
     try { await storeMedia({ ticketId: ticket.id, media, type, name, durationSeconds: media?.duration }); }
     catch (err) { console.error('[wa] media download failed', err.message); }

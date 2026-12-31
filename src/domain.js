@@ -4,6 +4,7 @@ const db = require('./db');
 const presence = require('./presence');
 
 const PROBLEM_LABEL = {
+  mass: 'عطل عام',
   outage: 'انقطاع كامل',
   slow: 'بطء في السرعة',
   router: 'مشكلة في الراوتر',
@@ -319,18 +320,26 @@ async function addNotification(client, { kind, ticketId, role, targetId, title, 
 async function createTicket(input) {
   const {
     name, phone, line, problem, note, source = 'web', customerId = null,
-    actorType = 'customer', actorName = null, createdViaWhatsApp = false,
+    actorType = 'customer', actorName = null, createdViaWhatsApp = false, area = null,
   } = input;
   const settings = await getSettings();
   return db.tx(async (client) => {
     const intl = normalizePhone(phone);
     let custId = customerId;
     if (!custId) custId = await ensureCustomer(client, intl, name);
+    // المنطقة: اللي جاية مع البلاغ، وإلا المحفوظة للعميل من بلاغ قديم.
+    let zone = area ? String(area).trim().slice(0, 60) : null;
+    if (!zone) {
+      const known = await client.query('select area from customers where id = $1', [custId]);
+      zone = (known.rows[0] && known.rows[0].area) || null;
+    } else {
+      await client.query('update customers set area = $2 where id = $1', [custId, zone]);
+    }
     const inserted = await client.query(
-      `insert into tickets (customer_id, name, phone, line_no, problem, note, status, source)
-       values ($1, $2, $3, $4, $5, $6, 'new', $7)
+      `insert into tickets (customer_id, name, phone, line_no, problem, note, status, source, area)
+       values ($1, $2, $3, $4, $5, $6, 'new', $7, $8)
        returning *`,
-      [custId, String(name || '').trim() || 'عميل', intl, line || null, problem || 'other', note || null, source]
+      [custId, String(name || '').trim() || 'عميل', intl, line || null, problem || 'other', note || null, source, zone]
     );
     const ticket = inserted.rows[0];
     await client.query(
@@ -647,6 +656,8 @@ function serializeTicket(ticket, events = [], technician = null, messages = []) 
     updatedAt: ticket.updated_at,
     dispatchedAt: ticket.dispatched_at,
     closedAt: ticket.closed_at,
+    area: ticket.area || null,
+    massId: ticket.mass_id ? Number(ticket.mass_id) : null,
     visitAt: ticket.visit_at || null,
     visitReminderAt: ticket.visit_reminder_at || null,
     technician: technician ? {
@@ -806,13 +817,38 @@ async function listTickets({ status = null, technicianId = null, limit = 100, q 
   }));
 }
 
+// لو فيه عطل عام مفتوح في نفس المنطقة، البلاغ الجديد بيتلزق بيه.
+async function findOpenMassOutage(area) {
+  const zone = String(area || '').trim();
+  if (!zone) return null;
+  return db.one(
+    `select * from tickets
+      where problem = 'mass' and status <> 'fixed' and lower(area) = lower($1)
+      order by created_at desc limit 1`,
+    [zone]
+  );
+}
+
+async function linkToMassOutage(ticket) {
+  if (!ticket || ticket.problem === 'mass') return null;
+  const mass = await findOpenMassOutage(ticket.area);
+  if (!mass) return null;
+  await db.q('update tickets set mass_id = $2, updated_at = now() where id = $1', [ticket.id, mass.id]);
+  await db.q(
+    `insert into ticket_events (ticket_id, type, body, actor_type, actor_name, visible_to_customer)
+     values ($1, 'note', $2, 'system', null, false)`,
+    [ticket.id, `اتربط بعطل عام رقم ${mass.number} (${mass.area})`]
+  ).catch(() => {});
+  return mass;
+}
+
 module.exports = {
   PROBLEM_LABEL, STATUS_LABEL, STATUS_ORDER, DEFAULT_SETTINGS,
   normalizePhone, isValidEgyptPhone, formatTime,
   getSettings, saveSettings, getLogo, saveLogo, ensureCustomer,
   listAdmins, addAdmin, updateAdmin, removeAdmin,
   ACTIVITY_LABEL, logActivity, logOpened, listActivity, serializeActivity,
-  createTicket, addEvent, addAttachment, addNotification,
+  createTicket, findOpenMassOutage, linkToMassOutage, addEvent, addAttachment, addNotification,
   getTicketByNumber, getTicketById, ticketWithDetails, findOpenTicketByPhone, buildHistory,
   addMessage, listMessages, markMessagesRead, serializeMessage, listActivityAll, listActivityForTicket,
   serializeTicket, serializePublicTicket, changeStatus, assignTicket, listTickets,
