@@ -17,6 +17,7 @@ const path = require('path');
 
 function loadConfig() {
   const defaults = {
+    routers: [],
     routerHost: '', routerPort: 8728, routerUser: 'admin', routerPass: '',
     appUrl: 'https://fault-app-pi.vercel.app', token: '', everySeconds: 60,
   };
@@ -33,6 +34,17 @@ function loadConfig() {
   Object.keys(env).forEach((k) => { if (env[k]) out[k] = env[k]; });
   out.routerPort = Number(out.routerPort) || 8728;
   out.everySeconds = Math.max(20, Number(out.everySeconds) || 60);
+  // قايمة الراوترات: لو فيه routers نستخدمها، وإلا الراوتر الواحد القديم.
+  const list = Array.isArray(out.routers) && out.routers.length
+    ? out.routers
+    : (out.routerHost ? [{ name: out.routerName || out.routerHost, host: out.routerHost, port: out.routerPort, user: out.routerUser, pass: out.routerPass }] : []);
+  out.routerList = list.map((r, i) => ({
+    name: String(r.name || r.host || ('راوتر ' + (i + 1))).slice(0, 80),
+    host: String(r.host || ''),
+    port: Number(r.port) || 8728,
+    user: String(r.user || out.routerUser || 'admin'),
+    pass: String(r.pass != null ? r.pass : out.routerPass || ''),
+  })).filter((r) => r.host);
   return out;
 }
 
@@ -169,11 +181,11 @@ function cleanName(text) {
   return String(text).replace(/0\d{9,10}/g, '').replace(/[|,\-_/]+/g, ' ').replace(/\s+/g, ' ').trim() || null;
 }
 
-async function readSubscribers(cfg) {
-  const client = new RouterClient({ host: cfg.routerHost, port: cfg.routerPort });
+async function readSubscribers(router) {
+  const client = new RouterClient({ host: router.host, port: router.port });
   await client.connect();
   try {
-    await login(client, cfg.routerUser, cfg.routerPass);
+    await login(client, router.user, router.pass);
 
     const activeReply = await client.send(['/ppp/active/print',
       '=.proplist=.id,name,address,uptime,caller-id,service']);
@@ -220,12 +232,12 @@ async function readSubscribers(cfg) {
   }
 }
 
-async function pushToApp(cfg, subscribers) {
+async function pushToApp(cfg, routerName, subscribers) {
   const url = String(cfg.appUrl).replace(/\/+$/, '') + '/api/public/router/sync';
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-router-token': cfg.token },
-    body: JSON.stringify({ router: cfg.routerHost, subscribers }),
+    body: JSON.stringify({ router: routerName, subscribers }),
   });
   const text = await res.text();
   if (!res.ok) throw new Error('البرنامج رفض البيانات (' + res.status + '): ' + text.slice(0, 200));
@@ -235,20 +247,27 @@ async function pushToApp(cfg, subscribers) {
 function stamp() { return new Date().toLocaleString('ar-EG'); }
 
 async function cycle(cfg) {
-  const list = await readSubscribers(cfg);
-  const online = list.filter((s) => s.online).length;
-  await pushToApp(cfg, list);
-  console.log('[' + stamp() + '] تم — ' + online + ' متصل من ' + list.length);
+  let okCount = 0;
+  for (const router of cfg.routerList) {
+    try {
+      const list = await readSubscribers(router);
+      const online = list.filter((s) => s.online).length;
+      await pushToApp(cfg, router.name, list);
+      okCount += 1;
+      console.log('[' + stamp() + '] ' + router.name + ' — ' + online + ' متصل من ' + list.length);
+    } catch (e) {
+      console.error('[' + stamp() + '] ' + router.name + ' مشكلة: ' + (e && e.message ? e.message : e));
+    }
+  }
+  if (!okCount) throw new Error('مفيش راوتر واحد رد');
 }
 
 async function main() {
   const cfg = loadConfig();
-  const missing = ['routerHost', 'routerUser', 'routerPass', 'token'].filter((k) => !cfg[k]);
-  if (missing.length) {
-    console.error('ناقص في config.json: ' + missing.join(', '));
-    process.exit(1);
-  }
-  console.log('جسر المايكروتك شغال — الراوتر ' + cfg.routerHost + '، كل ' + cfg.everySeconds + ' ثانية.');
+  if (!cfg.token) { console.error('ناقص في config.json: token'); process.exit(1); }
+  if (!cfg.routerList.length) { console.error('ناقص في config.json: routers'); process.exit(1); }
+  console.log('جسر المايكروتك شغال — ' + cfg.routerList.length + ' راوتر، كل ' + cfg.everySeconds + ' ثانية.');
+  cfg.routerList.forEach((r) => console.log('  · ' + r.name + ' → ' + r.host + ':' + r.port));
   let stopped = false;
   process.on('SIGINT', () => { stopped = true; console.log('وقف.'); process.exit(0); });
 

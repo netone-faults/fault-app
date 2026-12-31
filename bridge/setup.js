@@ -46,22 +46,32 @@ function askHidden(question) {
 async function main() {
   console.log('');
   console.log('=== إعداد جسر المايكروتك ===');
-  console.log('هنسألك على ٤ حاجات مرة واحدة بس، وبعدها البرنامج بيشتغل لوحده.');
+  console.log('هنضيف الراوترات واحد واحد. سيبه فاضي واضغط Enter لما تخلص.');
   console.log('');
-  const routerHost = await ask('عنوان الراوتر في الشبكة (IP)', '192.168.88.1');
-  const routerUser = await ask('اسم المستخدم بتاع الراوتر', 'admin');
-  const routerPass = await askHidden('باسورد الراوتر (مش هيبان وانت بتكتب)');
-  const token = await ask('كود الربط من صفحة «المايكروتك» في البرنامج');
   const appUrl = await ask('عنوان البرنامج', 'https://fault-app-pi.vercel.app');
-  const every = await ask('كل كام ثانية يقرأ من الراوتر', '60');
-
-  const cfg = {
-    routerHost, routerPort: 8728, routerUser, routerPass,
-    appUrl, token, everySeconds: Number(every) || 60,
-  };
+  const token = await ask('كود الربط من صفحة «المايكروتك» في البرنامج');
+  const every = await ask('كل كام ثانية يقرأ من الراوترات', '60');
+  console.log('');
+  const routers = [];
+  for (;;) {
+    const name = await ask('اسم المنطقة أو الراوتر رقم ' + (routers.length + 1) + ' (Enter لو خلصت)');
+    if (!name) break;
+    const host = await ask('عنوانه (IP أو DDNS)');
+    if (!host) break;
+    const user = await ask('اسم المستخدم', 'admin');
+    const pass = await askHidden('الباسورد (مش هيبان)');
+    routers.push({ name, host, port: 8728, user, pass });
+    console.log('  ✓ اتضاف ' + name);
+    console.log('');
+  }
+  if (!routers.length) {
+    console.log('مفيش راوترات. شغّل setup.js تاني لما يكون عندك بيانات.');
+    process.exit(1);
+  }
+  const cfg = { appUrl, token, everySeconds: Number(every) || 60, routers };
   fs.writeFileSync(path.join(__dirname, 'config.json'), JSON.stringify(cfg, null, 2), 'utf8');
   console.log('');
-  console.log('تم الحفظ. بنشغّل الجسر… (سيب الشاشة دي مفتوحة، أو اقفلها وافتح start.bat تاني في أي وقت)');
+  console.log('تم حفظ ' + routers.length + ' راوتر. بنشغّل الجسر… (سيب الشاشة مفتوحة)');
   console.log('');
   rl.close();
   require('./router-bridge.js');

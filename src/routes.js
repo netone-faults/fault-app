@@ -447,6 +447,7 @@ router.post('/public/router/sync', wrap(async (req, res) => {
   const token = await getRouterToken();
   const given = String(req.get('x-router-token') || (req.body && req.body.token) || '');
   if (!token || !given || given !== token) return res.status(401).json({ error: 'bad_token' });
+  const routerName = String((req.body && req.body.router) || 'الراوتر').slice(0, 80).trim() || 'الراوتر';
   const list = Array.isArray(req.body && req.body.subscribers) ? req.body.subscribers : [];
   if (!list.length) return res.json({ ok: true, count: 0 });
   if (list.length > 5000) return res.status(413).json({ error: 'too_many' });
@@ -464,13 +465,13 @@ router.post('/public/router/sync', wrap(async (req, res) => {
     }));
 
   await db.q(
-    `insert into router_subscribers (username, name, phone, profile, online, address, uptime, last_seen, updated_at)
-     select x->>'username', x->>'name', x->>'phone', x->>'profile',
+    `insert into router_subscribers (router, username, name, phone, profile, online, address, uptime, last_seen, updated_at)
+     select $2, x->>'username', x->>'name', x->>'phone', x->>'profile',
             coalesce((x->>'online')::boolean, false), x->>'address', x->>'uptime',
             case when coalesce((x->>'online')::boolean, false) then now() else null end, now()
        from jsonb_array_elements($1::jsonb) x
       where coalesce(x->>'username', '') <> ''
-     on conflict (username) do update set
+     on conflict (router, username) do update set
        name = coalesce(excluded.name, router_subscribers.name),
        phone = coalesce(excluded.phone, router_subscribers.phone),
        profile = coalesce(excluded.profile, router_subscribers.profile),
@@ -479,22 +480,25 @@ router.post('/public/router/sync', wrap(async (req, res) => {
        uptime = excluded.uptime,
        last_seen = case when excluded.online then now() else router_subscribers.last_seen end,
        updated_at = now()`,
-    [JSON.stringify(clean)]
+    [JSON.stringify(clean), routerName]
   );
 
   const names = clean.map((s) => s.username);
   await db.q(
     `update router_subscribers set online = false, updated_at = now()
-      where online = true and not (username = any($1::text[]))`,
-    [names]
+      where router = $2 and online = true and not (username = any($1::text[]))`,
+    [names, routerName]
   );
 
   const onlineCount = clean.filter((s) => s.online).length;
-  const info = { at: new Date().toISOString(), online: onlineCount, total: clean.length, router: String(req.body && req.body.router || '').slice(0, 60) || null };
+  const at = new Date().toISOString();
+  const syncRow = await db.one(`select value from settings where key = 'router_sync'`);
+  const prev = (syncRow && syncRow.value && syncRow.value.routers) ? syncRow.value.routers : {};
+  prev[routerName] = { at, online: onlineCount, total: clean.length };
   await db.q(
     `insert into settings (key, value) values ('router_sync', $1::jsonb)
      on conflict (key) do update set value = excluded.value, updated_at = now()`,
-    [JSON.stringify(info)]
+    [JSON.stringify({ routers: prev, at })]
   );
   res.json({ ok: true, count: clean.length, online: onlineCount });
 }));
@@ -1388,21 +1392,32 @@ router.post('/admin/report/reset', wrap(async (req, res) => {
 router.get('/admin/router', wrap(async (req, res) => {
   const token = await getRouterToken();
   const syncRow = await db.one(`select value from settings where key = 'router_sync'`);
+  const syncValue = syncRow ? syncRow.value : null;
   const rows = await db.many(
-    `select username, name, phone, profile, online, address, uptime, last_seen, updated_at
+    `select router, username, name, phone, profile, online, address, uptime, last_seen, updated_at
        from router_subscribers
-      order by online desc, coalesce(name, username) asc
-      limit 2000`
+      order by router asc, online desc, coalesce(name, username) asc
+      limit 4000`
   );
   const counts = await db.one(
     `select count(*)::int as total, count(*) filter (where online)::int as online from router_subscribers`
   );
+  const perRouter = await db.many(
+    `select router, count(*)::int as total, count(*) filter (where online)::int as online
+       from router_subscribers group by router order by router asc`
+  );
+  const syncMap = (syncValue && syncValue.routers) || {};
   res.json({
     token: token,
-    sync: syncRow ? syncRow.value : null,
+    sync: syncValue,
     total: counts ? counts.total : 0,
     online: counts ? counts.online : 0,
+    routers: perRouter.map((r) => ({
+      name: r.router, total: r.total, online: r.online,
+      at: syncMap[r.router] ? syncMap[r.router].at : null,
+    })),
     subscribers: rows.map((r) => ({
+      router: r.router,
       username: r.username, name: r.name || null, phone: r.phone || null, profile: r.profile || null,
       online: !!r.online, address: r.address || null, uptime: r.uptime || null,
       lastSeen: r.last_seen || null, updatedAt: r.updated_at || null,

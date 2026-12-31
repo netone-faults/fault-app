@@ -1061,6 +1061,7 @@
 
   // ---------------- المايكروتك ----------------
   let routerData = null;
+  let routerFilter = 'all';
 
   function routerStamp(iso) {
     if (!iso) return 'لسه مفيش اتصال';
@@ -1069,11 +1070,24 @@
     } catch (e) { return ''; }
   }
 
+  function renderRouterFilters() {
+    const box = $('router-filters');
+    if (!box) return;
+    const routers = (routerData && routerData.routers) || [];
+    if (routers.length < 2) { box.innerHTML = ''; return; }
+    const items = [{ name: 'all', label: 'الكل' }].concat(routers.map((r) => ({ name: r.name, label: `${r.name} (${r.online}/${r.total})` })));
+    box.innerHTML = items.map((it) => `<button type="button" class="fa-filter" data-router-filter="${esc(it.name)}" aria-pressed="${routerFilter === it.name}">${esc(it.label)}</button>`).join('');
+    box.querySelectorAll('[data-router-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => { routerFilter = btn.dataset.routerFilter; renderRouterFilters(); renderRouterList(); });
+    });
+  }
+
   function renderRouterList() {
     const box = $('router-list');
     if (!box) return;
     const q = String(($('router-search') && $('router-search').value) || '').trim().toLowerCase();
-    const all = (routerData && routerData.subscribers) || [];
+    const all = ((routerData && routerData.subscribers) || [])
+      .filter((r) => routerFilter === 'all' || r.router === routerFilter);
     const rows = all.filter((r) => !q
       || String(r.name || '').toLowerCase().includes(q)
       || String(r.username || '').toLowerCase().includes(q)
@@ -1086,6 +1100,7 @@
       <span class="fa-item-main">
         <span class="fa-item-title">${esc(r.name || r.username)}</span>
         <span class="fa-item-meta is-ltr">${esc(r.username)}${r.phone ? ' · ' + esc(r.phone) : ''}${r.profile ? ' · ' + esc(r.profile) : ''}</span>
+        <span class="fa-item-meta">${esc(r.router || '')}</span>
         <span class="fa-item-meta">${r.online ? (r.uptime ? 'متصل من ' + esc(r.uptime) : 'متصل') : (r.lastSeen ? 'آخر ظهور ' + esc(routerStamp(r.lastSeen)) : 'مش متصل')}</span>
       </span>
       <span class="fa-chip" data-online="${r.online ? '1' : '0'}" style="${r.online ? 'background:#ddf3e3;color:#14612f' : 'background:#fbe6e4;color:#8f2318'}">${r.online ? 'متصل' : 'واقع'}</span>
@@ -1113,6 +1128,7 @@
         ? 'الجهاز اللي في المكتب لسه مابعتش حاجة. لما يشتغل، هتشوف المشتركين هنا.'
         : (fresh ? 'الجهاز متصل وشغال.' : 'آخر تحديث قديم — اتأكد إن الجهاز اللي في المكتب شغال.');
     }
+    renderRouterFilters();
     renderRouterList();
   }
 
