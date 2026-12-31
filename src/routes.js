@@ -1160,6 +1160,69 @@ router.get('/admin/customer/:phone', wrap(async (req, res) => {
   });
 }));
 
+// تفاصيل تقرير اليوم لصفحة مستقلة.
+router.get('/admin/report/today', wrap(async (req, res) => {
+  const day = await db.one(`select (now() at time zone 'Africa/Cairo')::date::text as d`);
+  const stats = await db.one(
+    `select
+       count(*) filter (where (created_at at time zone 'Africa/Cairo')::date = (now() at time zone 'Africa/Cairo')::date)::int as new_today,
+       count(*) filter (where status = 'fixed' and closed_at is not null and (closed_at at time zone 'Africa/Cairo')::date = (now() at time zone 'Africa/Cairo')::date)::int as closed_today,
+       count(*) filter (where status <> 'fixed')::int as open_now,
+       count(*) filter (where status = 'fixed' and closed_at is not null and (closed_at at time zone 'Africa/Cairo')::date = (now() at time zone 'Africa/Cairo')::date
+                          and closed_at > created_at)::int as closed_today_dated
+     from tickets`
+  );
+  const avgToday = await db.one(
+    `select round(avg(extract(epoch from (closed_at - created_at)) / 60))::int as avg_min
+       from tickets
+      where status = 'fixed' and closed_at is not null
+        and (closed_at at time zone 'Africa/Cairo')::date = (now() at time zone 'Africa/Cairo')::date
+        and closed_at > created_at`
+  );
+  const todayTickets = await db.many(
+    `select t.number, t.name, t.problem, t.status, t.created_at, t.area, tech.name as technician_name
+       from tickets t left join technicians tech on tech.id = t.technician_id
+      where (t.created_at at time zone 'Africa/Cairo')::date = (now() at time zone 'Africa/Cairo')::date
+      order by t.created_at desc limit 100`
+  );
+  const closedToday = await db.many(
+    `select t.number, t.name, t.closed_at, tech.name as technician_name
+       from tickets t left join technicians tech on tech.id = t.technician_id
+      where t.status = 'fixed' and t.closed_at is not null
+        and (t.closed_at at time zone 'Africa/Cairo')::date = (now() at time zone 'Africa/Cairo')::date
+      order by t.closed_at desc limit 100`
+  );
+  const techs = await db.many(
+    `select tech.name,
+            count(*) filter (where t.status = 'fixed' and t.closed_at > now() - interval '7 days')::int as closed_week,
+            round(avg(extract(epoch from (t.closed_at - t.created_at)) / 60)
+                  filter (where t.status = 'fixed' and t.closed_at > now() - interval '7 days' and t.closed_at > t.created_at))::int as avg_min,
+            count(*) filter (where t.status <> 'fixed')::int as open_now
+       from technicians tech left join tickets t on t.technician_id = tech.id
+      where tech.active
+      group by tech.name order by closed_week desc nulls last`
+  );
+  res.json({
+    date: day && day.d,
+    stats: {
+      newToday: stats ? stats.new_today : 0,
+      closedToday: stats ? stats.closed_today : 0,
+      openNow: stats ? stats.open_now : 0,
+      avgTodayMin: avgToday ? avgToday.avg_min : null,
+    },
+    todayTickets: todayTickets.map((r) => ({
+      number: r.number, name: r.name,
+      problemLabel: domain.PROBLEM_LABEL[r.problem] || r.problem,
+      status: r.status, statusLabel: domain.STATUS_LABEL[r.status] || r.status,
+      createdAt: r.created_at, area: r.area || null, technicianName: r.technician_name || null,
+    })),
+    closedToday: closedToday.map((r) => ({
+      number: r.number, name: r.name, closedAt: r.closed_at, technicianName: r.technician_name || null,
+    })),
+    techs,
+  });
+}));
+
 // تقرير اليوم — بيندرج كإشعار للإدارة (مرة واحدة في اليوم).
 router.all('/cron/daily-report', wrap(async (req, res) => {
   const today = await db.one(`select (now() at time zone 'Africa/Cairo')::date::text as d`);

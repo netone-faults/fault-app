@@ -73,6 +73,7 @@
         <button data-tab="tickets" aria-current="page">البلاغات</button>
         <button data-tab="inbox">واتساب <span class="fa-chip fa-chip-new" id="inbox-badge" hidden>0</span></button>
         <button data-tab="team">الفريق</button>
+        <button data-tab="report">تقرير اليوم</button>
         <button data-tab="settings">الإعدادات</button>
       </nav>
     </div>
@@ -135,6 +136,18 @@
         </div>
         <p class="fa-hint" id="search-note" hidden>بندوّر في كل الحالات، مش في الفلتر المختار.</p>
         <div id="ticket-list"></div>
+      </div>
+    </section>
+
+    <!-- تقرير اليوم -->
+    <section id="tab-report" hidden>
+      <div class="fa-section">
+        <div class="fa-section-head">
+          <h2>تقرير اليوم</h2>
+          <button class="fa-btn fa-btn-sm" data-variant="ghost" id="report-refresh">تحديث</button>
+        </div>
+        <div class="fa-stats" id="report-stats"></div>
+        <div id="report-body"></div>
       </div>
     </section>
 

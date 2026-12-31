@@ -1040,6 +1040,59 @@
     renderInbox();
   });
 
+  // ---------------- تقرير اليوم ----------------
+  async function loadReport() {
+    const data = await api('/api/admin/report/today');
+    const s = data.stats || {};
+    $('report-stats').innerHTML = [
+      ['جديد النهاردة', s.newToday || 0],
+      ['اتقفل النهاردة', s.closedToday || 0],
+      ['لسه مفتوح', s.openNow || 0],
+      ['متوسط الإغلاق', s.avgTodayMin != null ? `${s.avgTodayMin} د` : '—'],
+    ].map(([label, value]) => `<div class="fa-stat"><span class="fa-stat-num">${esc(value)}</span><span class="fa-stat-label">${esc(label)}</span></div>`).join('');
+
+    const list = (rows, empty) => (rows.length
+      ? `<div class="fa-list">${rows.join('')}</div>`
+      : `<p class="fa-empty">${esc(empty)}</p>`);
+
+    const newRows = (data.todayTickets || []).map((t) => `<div class="fa-item">
+        <span class="fa-item-main">
+          <span class="fa-item-title">بلاغ ${esc(t.number)} · ${esc(t.name)}</span>
+          <span class="fa-item-meta">${esc(t.problemLabel)}${t.area ? ' · ' + esc(t.area) : ''}${t.technicianName ? ' · ' + esc(t.technicianName) : ''}</span>
+          <span class="fa-item-meta">${esc(fmtTime(t.createdAt))}</span>
+        </span>
+        <span>${chip(t.status)}</span>
+      </div>`);
+
+    const closedRows = (data.closedToday || []).map((t) => `<div class="fa-item">
+        <span class="fa-item-main">
+          <span class="fa-item-title">بلاغ ${esc(t.number)} · ${esc(t.name)}</span>
+          <span class="fa-item-meta">${t.technicianName ? esc(t.technicianName) : 'الإدارة'}</span>
+        </span>
+        <span class="fa-hint">${esc(fmtTime(t.closedAt))}</span>
+      </div>`);
+
+    const techRows = (data.techs || []).map((t) => `<div class="fa-item">
+        <span class="fa-item-main">
+          <span class="fa-item-title">${esc(t.name)}</span>
+          <span class="fa-item-meta">قفل ${esc(t.closed_week || 0)} بلاغ في آخر أسبوع · متوسط ${t.avg_min != null ? esc(t.avg_min) + ' دقيقة' : '—'}</span>
+        </span>
+        <span class="fa-hint">${t.open_now ? esc(t.open_now) + ' مفتوح' : 'مفيش مفتوح'}</span>
+      </div>`);
+
+    $('report-body').innerHTML = `
+      <div class="fa-section"><h2>بلاغات النهاردة</h2>${list(newRows, 'مفيش بلاغات النهاردة.')}</div>
+      <div class="fa-section"><h2>اتقفلت النهاردة</h2>${list(closedRows, 'مفيش حاجة اتقفلت النهاردة.')}</div>
+      <div class="fa-section"><h2>الفريق (آخر أسبوع)</h2>${list(techRows, 'مفيش فنيين.')}</div>`;
+  }
+
+  const reportRefreshBtn = $('report-refresh');
+  if (reportRefreshBtn) {
+    reportRefreshBtn.addEventListener('click', () => {
+      loadReport().then(() => toast('التقرير اتحدّث.')).catch(() => toast('مش قادر أجيب التقرير.'));
+    });
+  }
+
   // ---------------- الفريق ----------------
   async function loadTeam() {
     const data = await api('/api/admin/technicians');
@@ -1659,7 +1712,7 @@
   });
 
   // ---------------- تابات ----------------
-  const TABS = ['tickets', 'inbox', 'team', 'settings'];
+  const TABS = ['tickets', 'inbox', 'team', 'report', 'settings'];
   function showTab(name) {
     stopLive();
     TABS.forEach((tab) => { $(`tab-${tab}`).hidden = tab !== name; });
@@ -1672,6 +1725,7 @@
     if (name === 'tickets') loadTickets(true).catch(() => {});
     if (name === 'inbox') loadInbox(false).catch(() => {});
     if (name === 'team') loadTeam().catch(() => {});
+    if (name === 'report') loadReport().catch(() => {});
     if (name === 'settings') {
       loadSettings().catch(() => {});
       loadAdmins().catch(() => {});
