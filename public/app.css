@@ -245,6 +245,8 @@ textarea.fa-input { min-height: 88px; padding: 12px 14px; line-height: 24px; res
 .fa-stat { display: flex; flex-direction: column; gap: 2px; padding: 12px; border: 1px solid var(--ds-hairline); border-radius: 12px; background: var(--ds-white); }
 .fa-stat-num { font-size: 22px; font-weight: 600; line-height: 1.2; }
 .fa-stat-label { font-size: 12px; color: var(--ds-ink-2); }
+.fa-month-num { font-size: 19px; font-weight: 700; color: var(--brand); white-space: nowrap; }
+.fa-month-unit { font-size: 12px; font-weight: 600; color: var(--ds-ink-2); margin-inline-start: 4px; }
 
 .fa-banner {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block: 12px;

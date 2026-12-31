@@ -1192,6 +1192,34 @@ router.get('/admin/report/today', wrap(async (req, res) => {
         and (t.closed_at at time zone 'Africa/Cairo')::date = (now() at time zone 'Africa/Cairo')::date
       order by t.closed_at desc limit 100`
   );
+  // حساب الفنيين بالشهر — الإدارة بتحاسبهم كل شهر على عدد الأعطال اللي قفلوها.
+  const monthTechs = await db.many(
+    `select tech.id, tech.name,
+            count(*) filter (where t.status = 'fixed' and t.closed_at is not null
+              and date_trunc('month', t.closed_at at time zone 'Africa/Cairo')
+                = date_trunc('month', now() at time zone 'Africa/Cairo'))::int as closed_month,
+            count(*) filter (where date_trunc('month', t.created_at at time zone 'Africa/Cairo')
+                = date_trunc('month', now() at time zone 'Africa/Cairo'))::int as got_month,
+            round(avg(extract(epoch from (t.closed_at - t.created_at)) / 60)
+                  filter (where t.status = 'fixed' and t.closed_at is not null and t.closed_at > t.created_at
+                    and date_trunc('month', t.closed_at at time zone 'Africa/Cairo')
+                      = date_trunc('month', now() at time zone 'Africa/Cairo')))::int as avg_min_month
+       from technicians tech left join tickets t on t.technician_id = tech.id
+      where tech.active
+      group by tech.id, tech.name
+      order by closed_month desc, tech.name`
+  );
+  const monthTotals = await db.one(
+    `select count(*) filter (where status = 'fixed' and closed_at is not null
+              and date_trunc('month', closed_at at time zone 'Africa/Cairo')
+                = date_trunc('month', now() at time zone 'Africa/Cairo'))::int as closed_month,
+            count(*) filter (where date_trunc('month', created_at at time zone 'Africa/Cairo')
+                = date_trunc('month', now() at time zone 'Africa/Cairo'))::int as new_month
+       from tickets`
+  );
+  const monthInfo = await db.one(
+    `select to_char(now() at time zone 'Africa/Cairo', 'YYYY-MM') as ym`
+  );
   const techs = await db.many(
     `select tech.name,
             count(*) filter (where t.status = 'fixed' and t.closed_at > now() - interval '7 days')::int as closed_week,
@@ -1220,6 +1248,17 @@ router.get('/admin/report/today', wrap(async (req, res) => {
       number: r.number, name: r.name, closedAt: r.closed_at, technicianName: r.technician_name || null,
     })),
     techs,
+    month: {
+      label: monthInfo ? monthInfo.ym : null,
+      closed: monthTotals ? monthTotals.closed_month : 0,
+      newTickets: monthTotals ? monthTotals.new_month : 0,
+      techs: monthTechs.map((t) => ({
+        id: Number(t.id), name: t.name,
+        closedMonth: t.closed_month || 0,
+        gotMonth: t.got_month || 0,
+        avgMinMonth: t.avg_min_month,
+      })),
+    },
   });
 }));
 

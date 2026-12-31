@@ -1060,6 +1060,14 @@
   });
 
   // ---------------- تقرير اليوم ----------------
+  const AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  function monthLabel(ym) {
+    const txt = String(ym || '');
+    const month = Number(txt.slice(5, 7));
+    if (!month) return 'الشهر ده';
+    return `${AR_MONTHS[month - 1] || ''} ${txt.slice(0, 4)}`.trim();
+  }
+
   async function loadReport() {
     const data = await api('/api/admin/report/today');
     const s = data.stats || {};
@@ -1099,10 +1107,33 @@
         <span class="fa-hint">${t.open_now ? esc(t.open_now) + ' مفتوح' : 'مفيش مفتوح'}</span>
       </div>`);
 
+    const month = data.month || {};
+    const monthRows = (month.techs || []).map((t) => `<div class="fa-item">
+        <span class="fa-item-main">
+          <span class="fa-item-title">${esc(t.name)}</span>
+          <span class="fa-item-meta">استلم ${esc(t.gotMonth)} بلاغ · متوسط الإغلاق ${t.avgMinMonth != null ? esc(t.avgMinMonth) + ' دقيقة' : '—'}</span>
+        </span>
+        <span class="fa-month-num">${esc(t.closedMonth)}<span class="fa-month-unit">عطل</span></span>
+      </div>`);
+
     $('report-body').innerHTML = `
-      <div class="fa-section"><h2>بلاغات النهاردة</h2>${list(newRows, 'مفيش بلاغات النهاردة.')}</div>
-      <div class="fa-section"><h2>اتقفلت النهاردة</h2>${list(closedRows, 'مفيش حاجة اتقفلت النهاردة.')}</div>
-      <div class="fa-section"><h2>الفريق (آخر أسبوع)</h2>${list(techRows, 'مفيش فنيين.')}</div>`;
+      <div class="fa-section">
+        <div class="fa-section-head"><h2>بلاغات النهاردة</h2></div>
+        ${list(newRows, 'مفيش بلاغات النهاردة.')}
+      </div>
+      <div class="fa-section">
+        <div class="fa-section-head"><h2>اتقفلت النهاردة</h2></div>
+        ${list(closedRows, 'مفيش حاجة اتقفلت النهاردة.')}
+      </div>
+      <div class="fa-section">
+        <div class="fa-section-head"><h2>حساب الشهر — ${esc(monthLabel(month.label))}</h2></div>
+        <p class="fa-hint">${esc(month.closed || 0)} عطل اتقفل الشهر ده · ${esc(month.newTickets || 0)} بلاغ جديد.</p>
+        ${list(monthRows, 'مفيش فنيين.')}
+      </div>
+      <div class="fa-section">
+        <div class="fa-section-head"><h2>الفريق (آخر أسبوع)</h2></div>
+        ${list(techRows, 'مفيش فنيين.')}
+      </div>`;
   }
 
   const reportRefreshBtn = $('report-refresh');
