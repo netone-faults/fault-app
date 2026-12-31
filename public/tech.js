@@ -630,12 +630,6 @@
         <p class="fa-label">الشغل</p>
         <div class="fa-statusbar" id="d-status">${statusButtons}</div>
 
-        <p class="fa-label">ملاحظة (بتظهر للعميل في صفحة المتابعة)</p>
-        <textarea class="fa-input" id="d-note" rows="2" placeholder="مثال: اتغير الراوتر، أو محتاج كابل جديد"></textarea>
-        <div class="fa-row">
-          <button type="button" class="fa-btn fa-btn-sm" id="d-note-add">ضيف الملاحظة</button>
-        </div>
-
         <p class="fa-label">تسجيل صوتي</p>
         <div id="d-rec"></div>
       </div>
@@ -732,17 +726,6 @@
       finally { btn.disabled = false; }
     }
     $('t-msg-send-admin').addEventListener('click', sendToAdmin);
-
-    $('d-note-add').addEventListener('click', async () => {
-      const body = $('d-note').value.trim();
-      if (!body) { toast('اكتب الملاحظة الأول.'); return; }
-      try {
-        const data = await api(`/api/tech/tickets/${ticket.id}/note`, { method: 'POST', body: { body } });
-        state.detail = data.ticket;
-        renderDetail(data.ticket);
-        toast('الملاحظة اتسجلت.');
-      } catch (e) { toast('الملاحظة ماحفظتش.'); }
-    });
 
     FA.createRecorder($('d-rec'), {
       label: 'سجّل ملاحظة صوتية',
