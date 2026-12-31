@@ -174,10 +174,10 @@ const ACTIVITY_LABEL = {
   edit: 'عدّل بيانات البلاغ',
   admin_added: 'ضاف أدمن',
   admin_removed: 'شال أدمن',
-  tech_status: 'الفني غيّر حالة البلاغ',
-  tech_note: 'الفني كتب ملاحظة',
-  tech_audio: 'الفني سجّل صوت',
-  tech_act: 'الفني حرّك البلاغ',
+  tech_status: 'المسؤول غيّر حالة البلاغ',
+  tech_note: 'المسؤول كتب ملاحظة',
+  tech_audio: 'المسؤول سجّل صوت',
+  tech_act: 'المسؤول حرّك البلاغ',
   event: 'حركة على البلاغ',
 };
 

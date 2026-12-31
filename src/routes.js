@@ -718,7 +718,7 @@ router.post('/admin/tickets/:id/ring', wrap(async (req, res) => {
   );
   // سطر في سجل البلاغ (مش في المحادثة، والعميل مش بيشوفه) عشان يبان مين رن وامتى.
   await domain.addEvent(ticket.id, {
-    type: 'note', body: `الإدارة (${user.name}) رنّت على الفني ${tech.name}.`,
+    type: 'note', body: `الإدارة (${user.name}) رنّت على المسؤول ${tech.name}.`,
     actorType: 'admin', actorId: user.id, actorName: user.name, visible: false,
   });
   push.notifyPending();
@@ -1200,7 +1200,7 @@ router.post('/admin/tickets/:id/visit', wrap(async (req, res) => {
   );
   await domain.addEvent(ticket.id, {
     type: 'note',
-    body: when ? `ميعاد زيارة الفني: ${when.toLocaleString('ar-EG', { timeZone: 'Africa/Cairo' })}` : 'اتشال ميعاد الزيارة.',
+    body: when ? `ميعاد زيارة المسؤول: ${when.toLocaleString('ar-EG', { timeZone: 'Africa/Cairo' })}` : 'اتشال ميعاد الزيارة.',
     actorType: 'admin', actorName: 'الإدارة', visible: false,
   });
   const data = await domain.ticketWithDetails(ticket.id);
@@ -1658,24 +1658,24 @@ const TECH_ACTIVITY = {
   opened: {
     kind: 'tech_opened',
     title: (name, ticket) => `الفني ${name} فتح البلاغ · بلاغ ${ticket.number}`,
-    line: (name) => `الفني ${name} فتح البلاغ.`,
+    line: (name) => `المسؤول ${name} فتح البلاغ.`,
   },
   working: {
     kind: 'tech_working',
     title: (name, ticket) => `الفني ${name} بدأ الشغل · بلاغ ${ticket.number}`,
-    line: (name) => `الفني ${name} بدأ الشغل على البلاغ.`,
+    line: (name) => `المسؤول ${name} بدأ الشغل على البلاغ.`,
   },
   fixed: {
     kind: 'tech_fixed',
     title: (name, ticket) => `الفني ${name} قفل البلاغ · بلاغ ${ticket.number}`,
-    line: (name) => `الفني ${name} خلّص الشغل وقفل البلاغ — تم الإصلاح.`,
+    line: (name) => `المسؤول ${name} خلّص الشغل وقفل البلاغ — تم الإصلاح.`,
   },
 };
 
 async function notifyTechActivity({ ticket, action, actorName }) {
   const spec = TECH_ACTIVITY[action];
   if (!spec) return;
-  const name = String(actorName || '').trim() || 'الفني';
+  const name = String(actorName || '').trim() || 'المسؤول';
   const settings = await domain.getSettings();
   const label = domain.PROBLEM_LABEL[ticket.problem] || '';
   const saved = await db.q(
@@ -1706,7 +1706,7 @@ router.post('/tech/tickets/:id/open', wrap(async (req, res) => {
   const ctx = await techTicket(req, res);
   if (!ctx) return;
   const ticket = ctx.data.ticket;
-  const name = String(ctx.user.name || '').trim() || 'الفني';
+  const name = String(ctx.user.name || '').trim() || 'المسؤول';
   const line = TECH_ACTIVITY.opened.line(name);
   const seen = await db.one(
     `select id from ticket_messages

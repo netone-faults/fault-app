@@ -325,7 +325,7 @@
     const rows = [
       ['نوع العطل', ticket.problemLabel],
       ['وقت البلاغ', fmtTime(ticket.createdAt)],
-      ['الفني', ticket.technicianName || 'لسه متعينش'],
+      ['المسؤول', ticket.technicianName || 'لسه متعينش'],
     ];
     return `<div class="fa-card">
       <div class="fa-card-head">
