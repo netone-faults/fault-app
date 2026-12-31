@@ -637,9 +637,14 @@
         <div class="fa-row">
           <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="t-msg-send">إرسال للعميل</button>
           <button type="button" class="fa-btn fa-btn-sm" data-variant="ghost" id="t-msg-send-admin">إرسال للإدارة</button>
-          <button type="button" class="fa-btn fa-btn-sm" data-variant="ghost" id="t-msg-note">ملاحظة</button>
         </div>
-        <p class="fa-hint">«للعميل» بتروح واتساب العميل، و«للإدارة» بتروح للمدير بس، و«ملاحظة» بتتسجل على البلاغ وتظهر للعميل في صفحة المتابعة.</p>
+        <p class="fa-hint">«للعميل» بتروح واتساب العميل، و«للإدارة» بتروح للمدير بس.</p>
+
+        <p class="fa-label">ملاحظة (بتظهر للعميل في صفحة المتابعة)</p>
+        <textarea class="fa-input" id="d-note" rows="2" placeholder="مثال: اتغير الراوتر، أو محتاج كابل جديد"></textarea>
+        <div class="fa-row">
+          <button type="button" class="fa-btn fa-btn-sm" id="d-note-add">ضيف الملاحظة</button>
+        </div>
 
         <p class="fa-label">تسجيل صوتي</p>
         <div id="d-rec"></div>
@@ -726,21 +731,16 @@
     }
     $('t-msg-send-admin').addEventListener('click', sendToAdmin);
 
-    async function sendNote() {
-      const box = $('t-msg');
-      const body = box.value.trim();
+    $('d-note-add').addEventListener('click', async () => {
+      const body = $('d-note').value.trim();
       if (!body) { toast('اكتب الملاحظة الأول.'); return; }
-      const btn = $('t-msg-note');
-      btn.disabled = true;
       try {
         const data = await api(`/api/tech/tickets/${ticket.id}/note`, { method: 'POST', body: { body } });
         state.detail = data.ticket;
         renderDetail(data.ticket);
         toast('الملاحظة اتسجلت.');
       } catch (e) { toast('الملاحظة ماحفظتش.'); }
-      finally { if (btn) btn.disabled = false; }
-    }
-    $('t-msg-note').addEventListener('click', sendNote);
+    });
 
     const logBtn = $('t-log-toggle');
     if (logBtn) {
