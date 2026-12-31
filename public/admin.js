@@ -1123,6 +1123,18 @@
         <span class="fa-month-num">${esc(t.closedMonth)}<span class="fa-month-unit">عطل</span></span>
       </div>`);
 
+    const archiveRows = (data.archives || []).map((a) => {
+      const perTech = (a.techs || []).filter((t) => t.closedMonth > 0)
+        .map((t) => `${t.name} ${t.closedMonth}`).join(' · ');
+      return `<div class="fa-item">
+        <span class="fa-item-main">
+          <span class="fa-item-title">من ${esc(periodLabel(a.startedAt))} لـ ${esc(periodLabel(a.endedAt))}</span>
+          <span class="fa-item-meta">${perTech ? esc(perTech) : 'مفيش فنيين'}</span>
+        </span>
+        <span class="fa-month-num">${esc(a.closed)}<span class="fa-month-unit">عطل</span></span>
+      </div>`;
+    });
+
     $('report-body').innerHTML = `
       <div class="fa-section">
         <div class="fa-section-head"><h2>بلاغات النهاردة</h2></div>
@@ -1140,18 +1152,22 @@
       <div class="fa-section">
         <div class="fa-section-head"><h2>الفريق (آخر أسبوع)</h2></div>
         ${list(techRows, 'مفيش فنيين.')}
+      </div>
+      <div class="fa-section">
+        <div class="fa-section-head"><h2>أرشيف الحساب</h2></div>
+        ${list(archiveRows, 'لسه مفيش فترة اتقفلت. لما تصفّر العدادات، الحساب القديم بيتحفظ هنا.')}
       </div>`;
   }
 
   const reportResetBtn = $('report-reset');
   if (reportResetBtn) {
     reportResetBtn.addEventListener('click', async () => {
-      if (!window.confirm('تصفير عدادات الحساب؟ العدّ هيبدأ من دلوقتي، والبلاغات نفسها مش هتتمسح.')) return;
+      if (!window.confirm('تصفير العدادات؟ الحساب الحالي هيتحفظ في الأرشيف، والعدّ الجديد يبدأ من دلوقتي.')) return;
       reportResetBtn.disabled = true;
       try {
         await api('/api/admin/report/reset', { method: 'POST' });
         await loadReport();
-        toast('العدادات اتصفّرت.');
+        toast('اتصفّرت، والحساب القديم اتحفظ في الأرشيف.');
       } catch (e) { toast('التصفير ماجاش. جرب تاني.'); }
       finally { reportResetBtn.disabled = false; }
     });

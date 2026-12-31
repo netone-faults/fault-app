@@ -1193,35 +1193,15 @@ router.get('/admin/report/today', wrap(async (req, res) => {
       order by t.closed_at desc limit 100`
   );
   // حساب الفنيين بالشهر — الإدارة بتحاسبهم كل شهر على عدد الأعطال اللي قفلوها.
-  // «تصفير العدادات» بيحدّد بداية فترة جديدة، فالعدّ يبدأ من آخر تصفير أو أول الشهر.
-  const resetRow = await db.one(`select value from settings where key = 'report_reset'`);
-  const resetAt = resetRow && resetRow.value && resetRow.value.at ? resetRow.value.at : null;
-  const period = await db.one(
-    `select greatest(date_trunc('month', now() at time zone 'Africa/Cairo') at time zone 'Africa/Cairo',
-                     coalesce($1::timestamptz, '-infinity'::timestamptz)) as start_at`, [resetAt]
-  );
-  const periodStart = period && period.start_at;
-  const monthTechs = await db.many(
-    `select tech.id, tech.name,
-            count(*) filter (where t.status = 'fixed' and t.closed_at is not null
-              and t.closed_at >= $1::timestamptz)::int as closed_month,
-            count(*) filter (where t.created_at >= $1::timestamptz)::int as got_month,
-            round(avg(extract(epoch from (t.closed_at - t.created_at)) / 60)
-                  filter (where t.status = 'fixed' and t.closed_at is not null and t.closed_at > t.created_at
-                    and t.closed_at >= $1::timestamptz))::int as avg_min_month
-       from technicians tech left join tickets t on t.technician_id = tech.id
-      where tech.active
-      group by tech.id, tech.name
-      order by closed_month desc, tech.name`, [periodStart]
-  );
-  const monthTotals = await db.one(
-    `select count(*) filter (where status = 'fixed' and closed_at is not null
-              and closed_at >= $1::timestamptz)::int as closed_month,
-            count(*) filter (where created_at >= $1::timestamptz)::int as new_month
-       from tickets`, [periodStart]
-  );
+  const resetAt = await getReportResetAt();
+  const periodStart = await currentPeriodStart(resetAt);
+  const month = await reportPeriodStats(periodStart);
   const monthInfo = await db.one(
     `select to_char(now() at time zone 'Africa/Cairo', 'YYYY-MM') as ym`
+  );
+  const archives = await db.many(
+    `select id, started_at, ended_at, closed_total, new_total, techs
+       from report_archives order by ended_at desc limit 12`
   );
   const techs = await db.many(
     `select tech.name,
@@ -1255,28 +1235,88 @@ router.get('/admin/report/today', wrap(async (req, res) => {
       label: monthInfo ? monthInfo.ym : null,
       startAt: periodStart || null,
       resetAt: resetAt || null,
-      closed: monthTotals ? monthTotals.closed_month : 0,
-      newTickets: monthTotals ? monthTotals.new_month : 0,
-      techs: monthTechs.map((t) => ({
-        id: Number(t.id), name: t.name,
-        closedMonth: t.closed_month || 0,
-        gotMonth: t.got_month || 0,
-        avgMinMonth: t.avg_min_month,
-      })),
+      closed: month.closed,
+      newTickets: month.newTickets,
+      techs: month.techs,
     },
+    archives: archives.map((a) => ({
+      id: Number(a.id),
+      startedAt: a.started_at,
+      endedAt: a.ended_at,
+      closed: a.closed_total,
+      newTickets: a.new_total,
+      techs: Array.isArray(a.techs) ? a.techs : [],
+    })),
   });
 }));
 
-// تصفير عدادات الحساب: بيحدّد بداية فترة جديدة للعدّ (مش بيمسح أي بلاغ).
+// ===== حساب الفترة (تقرير اليوم/الشهر) =====
+async function getReportResetAt() {
+  const row = await db.one(`select value from settings where key = 'report_reset'`);
+  return row && row.value && row.value.at ? row.value.at : null;
+}
+
+// بداية الفترة الحالية: أول الشهر، أو آخر تصفير لو كان بعد أول الشهر.
+async function currentPeriodStart(resetAt) {
+  const row = await db.one(
+    `select greatest(date_trunc('month', now() at time zone 'Africa/Cairo') at time zone 'Africa/Cairo',
+                     coalesce($1::timestamptz, '-infinity'::timestamptz)) as start_at`,
+    [resetAt || null]
+  );
+  return row ? row.start_at : null;
+}
+
+async function reportPeriodStats(periodStart) {
+  const techs = await db.many(
+    `select tech.id, tech.name,
+            count(*) filter (where t.status = 'fixed' and t.closed_at is not null
+              and t.closed_at >= $1::timestamptz)::int as closed_month,
+            count(*) filter (where t.created_at >= $1::timestamptz)::int as got_month,
+            round(avg(extract(epoch from (t.closed_at - t.created_at)) / 60)
+                  filter (where t.status = 'fixed' and t.closed_at is not null and t.closed_at > t.created_at
+                    and t.closed_at >= $1::timestamptz))::int as avg_min_month
+       from technicians tech left join tickets t on t.technician_id = tech.id
+      where tech.active
+      group by tech.id, tech.name
+      order by closed_month desc, tech.name`, [periodStart]
+  );
+  const totals = await db.one(
+    `select count(*) filter (where status = 'fixed' and closed_at is not null
+              and closed_at >= $1::timestamptz)::int as closed_month,
+            count(*) filter (where created_at >= $1::timestamptz)::int as new_month
+       from tickets`, [periodStart]
+  );
+  return {
+    closed: totals ? totals.closed_month || 0 : 0,
+    newTickets: totals ? totals.new_month || 0 : 0,
+    techs: techs.map((t) => ({
+      id: Number(t.id), name: t.name,
+      closedMonth: t.closed_month || 0,
+      gotMonth: t.got_month || 0,
+      avgMinMonth: t.avg_min_month,
+    })),
+  };
+}
+
+// تصفير عدادات الحساب: بيحفظ الفترة اللي خلصت في الأرشيف، وبعدها العدّ يبدأ من دلوقتي.
+// البلاغات نفسها مش بتتمسح.
 router.post('/admin/report/reset', wrap(async (req, res) => {
   const user = await auth.currentUser(req);
+  const resetAt = await getReportResetAt();
+  const periodStart = await currentPeriodStart(resetAt);
+  const stats = await reportPeriodStats(periodStart);
   const at = new Date().toISOString();
+  await db.q(
+    `insert into report_archives (started_at, ended_at, closed_total, new_total, techs, created_by)
+     values ($1::timestamptz, now(), $2, $3, $4::jsonb, $5)`,
+    [periodStart, stats.closed, stats.newTickets, JSON.stringify(stats.techs), user && user.name ? user.name : null]
+  );
   await db.q(
     `insert into settings (key, value) values ('report_reset', $1::jsonb)
      on conflict (key) do update set value = excluded.value, updated_at = now()`,
     [JSON.stringify({ at, by: user && user.name ? user.name : null })]
   );
-  res.json({ ok: true, at });
+  res.json({ ok: true, at, archived: stats });
 }));
 
 // تقرير اليوم — بيندرج كإشعار للإدارة (مرة واحدة في اليوم).
