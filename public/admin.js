@@ -1059,6 +1059,88 @@
     renderInbox();
   });
 
+  // ---------------- المايكروتك ----------------
+  let routerData = null;
+
+  function routerStamp(iso) {
+    if (!iso) return 'لسه مفيش اتصال';
+    try {
+      return new Date(iso).toLocaleString('ar-EG', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+    } catch (e) { return ''; }
+  }
+
+  function renderRouterList() {
+    const box = $('router-list');
+    if (!box) return;
+    const q = String(($('router-search') && $('router-search').value) || '').trim().toLowerCase();
+    const all = (routerData && routerData.subscribers) || [];
+    const rows = all.filter((r) => !q
+      || String(r.name || '').toLowerCase().includes(q)
+      || String(r.username || '').toLowerCase().includes(q)
+      || String(r.phone || '').includes(q));
+    if (!rows.length) {
+      box.innerHTML = `<p class="fa-empty">${all.length ? 'مفيش مشترك بالبحث ده.' : 'لسه مفيش بيانات. لازم الجهاز اللي في المكتب يشتغل الأول.'}</p>`;
+      return;
+    }
+    box.innerHTML = `<div class="fa-list">${rows.slice(0, 400).map((r) => `<div class="fa-item">
+      <span class="fa-item-main">
+        <span class="fa-item-title">${esc(r.name || r.username)}</span>
+        <span class="fa-item-meta is-ltr">${esc(r.username)}${r.phone ? ' · ' + esc(r.phone) : ''}${r.profile ? ' · ' + esc(r.profile) : ''}</span>
+        <span class="fa-item-meta">${r.online ? (r.uptime ? 'متصل من ' + esc(r.uptime) : 'متصل') : (r.lastSeen ? 'آخر ظهور ' + esc(routerStamp(r.lastSeen)) : 'مش متصل')}</span>
+      </span>
+      <span class="fa-chip" data-online="${r.online ? '1' : '0'}" style="${r.online ? 'background:#ddf3e3;color:#14612f' : 'background:#fbe6e4;color:#8f2318'}">${r.online ? 'متصل' : 'واقع'}</span>
+    </div>`).join('')}</div>`;
+  }
+
+  async function loadRouter() {
+    const data = await api('/api/admin/router');
+    routerData = data;
+    const tokenEl = $('router-token');
+    if (tokenEl) tokenEl.textContent = data.token || 'لسه مفيش كود — دوس «كود جديد».';
+    const stats = $('router-stats');
+    if (stats) {
+      stats.innerHTML = [
+        ['متصل دلوقتي', data.online || 0],
+        ['إجمالي المشتركين', data.total || 0],
+        ['آخر تحديث', data.sync && data.sync.at ? routerStamp(data.sync.at) : '—'],
+      ].map(([label, value]) => `<div class="fa-stat"><span class="fa-stat-num">${esc(value)}</span><span class="fa-stat-label">${esc(label)}</span></div>`).join('');
+    }
+    const state = $('router-state');
+    if (state) {
+      const at = data.sync && data.sync.at ? new Date(data.sync.at).getTime() : 0;
+      const fresh = at && (Date.now() - at) < 5 * 60 * 1000;
+      state.textContent = !at
+        ? 'الجهاز اللي في المكتب لسه مابعتش حاجة. لما يشتغل، هتشوف المشتركين هنا.'
+        : (fresh ? 'الجهاز متصل وشغال.' : 'آخر تحديث قديم — اتأكد إن الجهاز اللي في المكتب شغال.');
+    }
+    renderRouterList();
+  }
+
+  const routerSearch = $('router-search');
+  if (routerSearch) routerSearch.addEventListener('input', renderRouterList);
+  const routerRefresh = $('router-refresh');
+  if (routerRefresh) routerRefresh.addEventListener('click', () => {
+    loadRouter().then(() => toast('اتحدّث.')).catch(() => toast('مش قادر أجيب البيانات.'));
+  });
+  const routerCopy = $('router-token-copy');
+  if (routerCopy) routerCopy.addEventListener('click', async () => {
+    const token = (routerData && routerData.token) || '';
+    if (!token) { toast('مفيش كود بعد.'); return; }
+    try { await navigator.clipboard.writeText(token); toast('الكود اتنسخ.'); }
+    catch (e) { toast('انسخه باليد من فوق.'); }
+  });
+  const routerNew = $('router-token-new');
+  if (routerNew) routerNew.addEventListener('click', async () => {
+    if (!window.confirm('كود جديد؟ الجهاز اللي في المكتب هيقف لحد ما تحطله الكود الجديد.')) return;
+    routerNew.disabled = true;
+    try {
+      await api('/api/admin/router/token', { method: 'POST' });
+      await loadRouter();
+      toast('بقى فيه كود جديد.');
+    } catch (e) { toast('ماجاش. جرب تاني.'); }
+    finally { routerNew.disabled = false; }
+  });
+
   // ---------------- تقرير اليوم ----------------
   const AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
   function monthLabel(ym) {
@@ -1799,7 +1881,7 @@
   });
 
   // ---------------- تابات ----------------
-  const TABS = ['tickets', 'inbox', 'team', 'report', 'settings'];
+  const TABS = ['tickets', 'inbox', 'team', 'router', 'report', 'settings'];
   function showTab(name) {
     stopLive();
     TABS.forEach((tab) => { $(`tab-${tab}`).hidden = tab !== name; });
@@ -1812,6 +1894,7 @@
     if (name === 'tickets') loadTickets(true).catch(() => {});
     if (name === 'inbox') loadInbox(false).catch(() => {});
     if (name === 'team') loadTeam().catch(() => {});
+    if (name === 'router') loadRouter().catch(() => {});
     if (name === 'report') loadReport().catch(() => {});
     if (name === 'settings') {
       loadSettings().catch(() => {});

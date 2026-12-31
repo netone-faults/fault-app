@@ -1,5 +1,6 @@
 'use strict';
 const express = require('express');
+const crypto = require('crypto');
 const db = require('./db');
 const domain = require('./domain');
 const auth = require('./auth');
@@ -434,6 +435,70 @@ router.post('/public/tickets/:number/messages/:messageId/react', wrap(async (req
 }));
 
 // ================= الإدارة =================
+// ================= ربط المايكروتك =================
+// جهاز في المكتب (bridge) بيقرأ من الراوتر عبر RouterOS API ويبعت القايمة هنا
+// بكود سرّي، فالبرنامج يعرف مين متصل ومين واقع من غير ما حد يفتح حاجة.
+async function getRouterToken() {
+  const row = await db.one(`select value from settings where key = 'router_token'`);
+  return row && row.value && row.value.token ? row.value.token : null;
+}
+
+router.post('/public/router/sync', wrap(async (req, res) => {
+  const token = await getRouterToken();
+  const given = String(req.get('x-router-token') || (req.body && req.body.token) || '');
+  if (!token || !given || given !== token) return res.status(401).json({ error: 'bad_token' });
+  const list = Array.isArray(req.body && req.body.subscribers) ? req.body.subscribers : [];
+  if (!list.length) return res.json({ ok: true, count: 0 });
+  if (list.length > 5000) return res.status(413).json({ error: 'too_many' });
+
+  const clean = list
+    .filter((s) => s && s.username)
+    .map((s) => ({
+      username: String(s.username).slice(0, 120),
+      name: s.name ? String(s.name).slice(0, 120) : null,
+      phone: s.phone ? String(s.phone).slice(0, 40) : null,
+      profile: s.profile ? String(s.profile).slice(0, 120) : null,
+      online: !!s.online,
+      address: s.address ? String(s.address).slice(0, 60) : null,
+      uptime: s.uptime ? String(s.uptime).slice(0, 60) : null,
+    }));
+
+  await db.q(
+    `insert into router_subscribers (username, name, phone, profile, online, address, uptime, last_seen, updated_at)
+     select x->>'username', x->>'name', x->>'phone', x->>'profile',
+            coalesce((x->>'online')::boolean, false), x->>'address', x->>'uptime',
+            case when coalesce((x->>'online')::boolean, false) then now() else null end, now()
+       from jsonb_array_elements($1::jsonb) x
+      where coalesce(x->>'username', '') <> ''
+     on conflict (username) do update set
+       name = coalesce(excluded.name, router_subscribers.name),
+       phone = coalesce(excluded.phone, router_subscribers.phone),
+       profile = coalesce(excluded.profile, router_subscribers.profile),
+       online = excluded.online,
+       address = excluded.address,
+       uptime = excluded.uptime,
+       last_seen = case when excluded.online then now() else router_subscribers.last_seen end,
+       updated_at = now()`,
+    [JSON.stringify(clean)]
+  );
+
+  const names = clean.map((s) => s.username);
+  await db.q(
+    `update router_subscribers set online = false, updated_at = now()
+      where online = true and not (username = any($1::text[]))`,
+    [names]
+  );
+
+  const onlineCount = clean.filter((s) => s.online).length;
+  const info = { at: new Date().toISOString(), online: onlineCount, total: clean.length, router: String(req.body && req.body.router || '').slice(0, 60) || null };
+  await db.q(
+    `insert into settings (key, value) values ('router_sync', $1::jsonb)
+     on conflict (key) do update set value = excluded.value, updated_at = now()`,
+    [JSON.stringify(info)]
+  );
+  res.json({ ok: true, count: clean.length, online: onlineCount });
+}));
+
 router.use('/admin', auth.requireRole('admin'));
 
 // العميل بيسأل عن أي رد جديد (من غير ما يرجّع الخيط كله كل مرة).
@@ -1317,6 +1382,43 @@ router.post('/admin/report/reset', wrap(async (req, res) => {
     [JSON.stringify({ at, by: user && user.name ? user.name : null })]
   );
   res.json({ ok: true, at, archived: stats });
+}));
+
+// قايمة مشتركين المايكروتك + حالة الربط + الكود السرّي.
+router.get('/admin/router', wrap(async (req, res) => {
+  const token = await getRouterToken();
+  const syncRow = await db.one(`select value from settings where key = 'router_sync'`);
+  const rows = await db.many(
+    `select username, name, phone, profile, online, address, uptime, last_seen, updated_at
+       from router_subscribers
+      order by online desc, coalesce(name, username) asc
+      limit 2000`
+  );
+  const counts = await db.one(
+    `select count(*)::int as total, count(*) filter (where online)::int as online from router_subscribers`
+  );
+  res.json({
+    token: token,
+    sync: syncRow ? syncRow.value : null,
+    total: counts ? counts.total : 0,
+    online: counts ? counts.online : 0,
+    subscribers: rows.map((r) => ({
+      username: r.username, name: r.name || null, phone: r.phone || null, profile: r.profile || null,
+      online: !!r.online, address: r.address || null, uptime: r.uptime || null,
+      lastSeen: r.last_seen || null, updatedAt: r.updated_at || null,
+    })),
+  });
+}));
+
+// توليد كود ربط جديد (الكود القديم يبطل فورًا).
+router.post('/admin/router/token', wrap(async (req, res) => {
+  const token = crypto.randomBytes(18).toString('hex');
+  await db.q(
+    `insert into settings (key, value) values ('router_token', $1::jsonb)
+     on conflict (key) do update set value = excluded.value, updated_at = now()`,
+    [JSON.stringify({ token, created_at: new Date().toISOString() })]
+  );
+  res.json({ ok: true, token });
 }));
 
 // تقرير اليوم — بيندرج كإشعار للإدارة (مرة واحدة في اليوم).

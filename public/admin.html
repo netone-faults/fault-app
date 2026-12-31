@@ -73,6 +73,7 @@
         <button data-tab="tickets" aria-current="page">البلاغات</button>
         <button data-tab="inbox">واتساب <span class="fa-chip fa-chip-new" id="inbox-badge" hidden>0</span></button>
         <button data-tab="team">الفريق</button>
+        <button data-tab="router">المايكروتك</button>
         <button data-tab="report">تقرير اليوم</button>
         <button data-tab="settings">الإعدادات</button>
       </nav>
@@ -136,6 +137,35 @@
         </div>
         <p class="fa-hint" id="search-note" hidden>بندوّر في كل الحالات، مش في الفلتر المختار.</p>
         <div id="ticket-list"></div>
+      </div>
+    </section>
+
+    <!-- المايكروتك -->
+    <section id="tab-router" hidden>
+      <div class="fa-section">
+        <div class="fa-section-head">
+          <h2>المايكروتك</h2>
+          <button class="fa-btn fa-btn-sm" data-variant="ghost" id="router-refresh">تحديث</button>
+        </div>
+        <p class="fa-hint" id="router-state">بنجهّز…</p>
+        <div class="fa-stats" id="router-stats"></div>
+      </div>
+      <div class="fa-section">
+        <div class="fa-section-head"><h2>كود الربط</h2></div>
+        <p class="fa-hint">الكود ده بيتحط في إعدادات الجهاز اللي في المكتب. لو عملت كود جديد، الجهاز القديم بيقف.</p>
+        <p class="fa-hint is-ltr" id="router-token">—</p>
+        <div class="fa-row">
+          <button class="fa-btn fa-btn-sm" data-variant="ghost" id="router-token-copy">انسخ الكود</button>
+          <button class="fa-btn fa-btn-sm" data-variant="ghost" id="router-token-new">كود جديد</button>
+        </div>
+      </div>
+      <div class="fa-section">
+        <div class="fa-section-head"><h2>المشتركين</h2></div>
+        <div class="fa-search">
+          <input class="fa-input" id="router-search" type="search" autocomplete="off"
+            placeholder="دوّر باسم المشترك أو اسم المستخدم" aria-label="بحث في المشتركين">
+        </div>
+        <div id="router-list"></div>
       </div>
     </section>
 

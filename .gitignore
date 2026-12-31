@@ -4,3 +4,4 @@ node_modules/
 *.log
 .pgdata/
 coverage/
+bridge/config.json
