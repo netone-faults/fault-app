@@ -631,7 +631,7 @@
         <div class="fa-statusbar" id="d-status">${statusButtons}</div>
 
         <p class="fa-label">محادثة البلاغ</p>
-        <div class="fa-chat" id="t-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() })}</div>
+        <div class="fa-chat fa-chat--bounded" id="t-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() })}</div>
         <div class="fa-reply-bar" id="t-reply-bar" hidden></div>
         <textarea class="fa-input" id="t-msg" rows="2" placeholder="اكتب رسالتك…"></textarea>
         <div class="fa-row">

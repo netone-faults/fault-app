@@ -313,6 +313,8 @@ textarea.fa-input { min-height: 88px; padding: 12px 14px; line-height: 24px; res
 
 /* ===== محادثة البلاغ ===== */
 .fa-chat { display: flex; flex-direction: column; gap: 8px; margin: 2px 0 4px; }
+/* محادثة محدودة الارتفاع: تتمرّر لوحدها عشان خانة الكتابة والزراير تفضل قدام الفني. */
+.fa-chat--bounded { max-height: 42vh; overflow-y: auto; overscroll-behavior: contain; padding-inline-end: 2px; }
 .fa-chat-empty { margin: 0; padding: 14px; border: 1px dashed var(--ds-hairline); border-radius: 12px; font-size: 13px; color: var(--ds-ink-2); text-align: center; }
 .fa-bubble { max-width: 86%; padding: 9px 12px; border-radius: 14px; border: 1px solid var(--ds-hairline); background: var(--ds-white); }
 .fa-bubble-out { align-self: flex-start; background: #eef6f2; border-color: #cfe4d9; border-start-start-radius: 4px; }
