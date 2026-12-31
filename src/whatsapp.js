@@ -180,8 +180,8 @@ async function notifyTicketReceived(ticket) {
 
 async function notifyAssigned(ticket, tech) {
   const lines = [
-    `بلاغ رقم ${ticket.number}: الفني ${tech.name} هيتواصل معاك على الرقم ده.`,
-    tech.phone ? `رقم الفني: ${tech.phone}` : '',
+    `بلاغ رقم ${ticket.number}: المسؤول ${tech.name} هيتواصل معاك على الرقم ده.`,
+    tech.phone ? `رقم المسؤول: ${tech.phone}` : '',
   ].filter(Boolean);
   const text = lines.join('\n');
   const sent = await sendText(ticket.phone, text, { ticketId: ticket.id });
@@ -206,7 +206,7 @@ function closeNoticeText(ticket, closer) {
   const techName = closer && closer.actor_type === 'technician' ? closer.actor_name : null;
   return [
     `تم إصلاح العطل بتاع بلاغ رقم ${ticket.number}.`,
-    techName ? `الفني: ${techName}` : '',
+    techName ? `المسؤول: ${techName}` : '',
     'لو المشكلة رجعت تاني، رد على الرسالة دي وهنعملك بلاغ جديد على طول.',
   ].filter(Boolean).join('\n');
 }
@@ -316,7 +316,7 @@ async function statusQuery(phone, text) {
     : null;
   const label = domain.STATUS_LABEL[ticket.status];
   const parts = [`بلاغ رقم ${ticket.number}: ${label}.`];
-  if (tech && ticket.status !== 'new') parts.push(`الفني: ${tech.name}.`);
+  if (tech && ticket.status !== 'new') parts.push(`المسؤول: ${tech.name}.`);
   parts.push(`آخر تحديث: ${domain.formatTime(ticket.updated_at)}`);
   return { reply: parts.join('\n'), ticket };
 }

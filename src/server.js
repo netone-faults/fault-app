@@ -118,7 +118,7 @@ function createApp() {
         timeZone: 'Africa/Cairo', hour: 'numeric', minute: '2-digit',
       }).format(new Date(r.visit_at));
       const sent = await wa.sendTemplate(r.phone, {
-        name: 'tech_visit_reminder', lang: 'ar',
+        name: 'netone_visit_reminder', lang: 'ar',
         params: [r.name || 'عميلنا', time], meta: { ticketId: r.id },
       });
       await db.q('update tickets set visit_reminder_at = now() where id = $1', [r.id]);
