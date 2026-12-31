@@ -646,8 +646,8 @@
       </div>
 
       <div class="fa-card">
-        <p class="fa-label">سجل البلاغ</p>
-        ${timeline(ticket.events, { audio: true })}
+        <button type="button" class="fa-btn fa-btn-sm" data-variant="ghost" id="t-log-toggle" aria-expanded="false">سجل البلاغ</button>
+        <div id="t-log" hidden>${timeline(ticket.events, { audio: true })}</div>
       </div>`;
 
     $('d-status').querySelectorAll('[data-status]').forEach((btn) => {
@@ -741,6 +741,17 @@
       finally { if (btn) btn.disabled = false; }
     }
     $('t-msg-note').addEventListener('click', sendNote);
+
+    const logBtn = $('t-log-toggle');
+    if (logBtn) {
+      logBtn.addEventListener('click', () => {
+        const box = $('t-log');
+        const open = box.hidden;
+        box.hidden = !open;
+        logBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        logBtn.textContent = open ? 'سجل البلاغ (قفل)' : 'سجل البلاغ';
+      });
+    }
 
     FA.createRecorder($('d-rec'), {
       label: 'سجّل ملاحظة صوتية',
