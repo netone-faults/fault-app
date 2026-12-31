@@ -1342,6 +1342,25 @@ router.get('/tech/customer/:phone', wrap(async (req, res) => {
   });
 }));
 
+// رد الفني على العميل — بيتبعت واتساب وبيتسجل في محادثة البلاغ.
+router.post('/tech/tickets/:id/reply', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const body = String(req.body?.body || '').trim().slice(0, 1000);
+  if (!body) return bad(res, 'empty_message');
+  const ticket = await domain.getTicketById(req.params.id);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  if (Number(ticket.technician_id) !== Number(user.id)) return res.status(403).json({ error: 'not_your_ticket' });
+  const sent = wa.isConfigured() ? await wa.sendText(ticket.phone, body, { ticketId: ticket.id }) : null;
+  const channel = sent && sent.ok ? 'whatsapp' : 'app';
+  await domain.addMessage(ticket.id, {
+    direction: 'out', channel, authorType: 'technician', authorName: user.name, body,
+  }).catch(() => {});
+  if (!sent || !sent.ok) {
+    return res.status(502).json({ error: 'whatsapp_failed', saved: true });
+  }
+  res.json({ ok: true });
+}));
+
 // شات الفني مع الإدارة.
 router.get('/tech/chat', wrap(async (req, res) => {
   const user = await auth.currentUser(req);

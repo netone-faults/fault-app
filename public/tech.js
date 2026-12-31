@@ -570,6 +570,22 @@
   }
 
   document.addEventListener('click', async (ev) => {
+    const rs = ev.target.closest && ev.target.closest('#t-reply-send');
+    if (rs && state.detail) {
+      const box = $('t-reply');
+      const body = box.value.trim();
+      if (!body) { toast('اكتب الرسالة الأول.'); return; }
+      rs.disabled = true;
+      try {
+        await api(`/api/tech/tickets/${state.detail.id}/reply`, { method: 'POST', body: { body } });
+        box.value = '';
+        toast('اتبعتت للعميل ✅');
+      } catch (e) {
+        toast(e && e.data && e.data.error === 'whatsapp_failed'
+          ? 'اتسجلت بس واتساب مابعتش.' : 'الرسالة مابعتتش. جرب تاني.');
+      } finally { rs.disabled = false; }
+      return;
+    }
     const hb = ev.target.closest && ev.target.closest('#t-history');
     if (!hb || !state.detail) return;
     const box = $('t-history-box');
@@ -618,6 +634,12 @@
         <div class="fa-row">
           <a class="fa-btn fa-btn-sm" href="tel:+${esc(ticket.phone)}">اتصل بالعميل</a>
           <a class="fa-btn fa-btn-sm" href="${FA.waLink(ticket.phone)}" target="_blank" rel="noopener">واتساب</a>
+        </div>
+        <p class="fa-label" style="margin-top:14px">رد على العميل (بيتبعت واتساب)</p>
+        <textarea class="fa-input" id="t-reply" rows="2" placeholder="اكتب رسالتك للعميل…"></textarea>
+        <div class="fa-row">
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="t-reply-send">ابعت للعميل</button>
+          <span class="fa-hint">الرسالة دي بيرد بيها العميل على واتساب.</span>
         </div>
         <div class="fa-row" style="justify-content:space-between;align-items:center;margin-top:12px">
           <span class="fa-hint">العميل ده بلّغ قبل كده؟</span>
