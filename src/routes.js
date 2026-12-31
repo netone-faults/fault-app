@@ -1193,29 +1193,32 @@ router.get('/admin/report/today', wrap(async (req, res) => {
       order by t.closed_at desc limit 100`
   );
   // حساب الفنيين بالشهر — الإدارة بتحاسبهم كل شهر على عدد الأعطال اللي قفلوها.
+  // «تصفير العدادات» بيحدّد بداية فترة جديدة، فالعدّ يبدأ من آخر تصفير أو أول الشهر.
+  const resetRow = await db.one(`select value from settings where key = 'report_reset'`);
+  const resetAt = resetRow && resetRow.value && resetRow.value.at ? resetRow.value.at : null;
+  const period = await db.one(
+    `select greatest(date_trunc('month', now() at time zone 'Africa/Cairo') at time zone 'Africa/Cairo',
+                     coalesce($1::timestamptz, '-infinity'::timestamptz)) as start_at`, [resetAt]
+  );
+  const periodStart = period && period.start_at;
   const monthTechs = await db.many(
     `select tech.id, tech.name,
             count(*) filter (where t.status = 'fixed' and t.closed_at is not null
-              and date_trunc('month', t.closed_at at time zone 'Africa/Cairo')
-                = date_trunc('month', now() at time zone 'Africa/Cairo'))::int as closed_month,
-            count(*) filter (where date_trunc('month', t.created_at at time zone 'Africa/Cairo')
-                = date_trunc('month', now() at time zone 'Africa/Cairo'))::int as got_month,
+              and t.closed_at >= $1::timestamptz)::int as closed_month,
+            count(*) filter (where t.created_at >= $1::timestamptz)::int as got_month,
             round(avg(extract(epoch from (t.closed_at - t.created_at)) / 60)
                   filter (where t.status = 'fixed' and t.closed_at is not null and t.closed_at > t.created_at
-                    and date_trunc('month', t.closed_at at time zone 'Africa/Cairo')
-                      = date_trunc('month', now() at time zone 'Africa/Cairo')))::int as avg_min_month
+                    and t.closed_at >= $1::timestamptz))::int as avg_min_month
        from technicians tech left join tickets t on t.technician_id = tech.id
       where tech.active
       group by tech.id, tech.name
-      order by closed_month desc, tech.name`
+      order by closed_month desc, tech.name`, [periodStart]
   );
   const monthTotals = await db.one(
     `select count(*) filter (where status = 'fixed' and closed_at is not null
-              and date_trunc('month', closed_at at time zone 'Africa/Cairo')
-                = date_trunc('month', now() at time zone 'Africa/Cairo'))::int as closed_month,
-            count(*) filter (where date_trunc('month', created_at at time zone 'Africa/Cairo')
-                = date_trunc('month', now() at time zone 'Africa/Cairo'))::int as new_month
-       from tickets`
+              and closed_at >= $1::timestamptz)::int as closed_month,
+            count(*) filter (where created_at >= $1::timestamptz)::int as new_month
+       from tickets`, [periodStart]
   );
   const monthInfo = await db.one(
     `select to_char(now() at time zone 'Africa/Cairo', 'YYYY-MM') as ym`
@@ -1250,6 +1253,8 @@ router.get('/admin/report/today', wrap(async (req, res) => {
     techs,
     month: {
       label: monthInfo ? monthInfo.ym : null,
+      startAt: periodStart || null,
+      resetAt: resetAt || null,
       closed: monthTotals ? monthTotals.closed_month : 0,
       newTickets: monthTotals ? monthTotals.new_month : 0,
       techs: monthTechs.map((t) => ({
@@ -1260,6 +1265,18 @@ router.get('/admin/report/today', wrap(async (req, res) => {
       })),
     },
   });
+}));
+
+// تصفير عدادات الحساب: بيحدّد بداية فترة جديدة للعدّ (مش بيمسح أي بلاغ).
+router.post('/admin/report/reset', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const at = new Date().toISOString();
+  await db.q(
+    `insert into settings (key, value) values ('report_reset', $1::jsonb)
+     on conflict (key) do update set value = excluded.value, updated_at = now()`,
+    [JSON.stringify({ at, by: user && user.name ? user.name : null })]
+  );
+  res.json({ ok: true, at });
 }));
 
 // تقرير اليوم — بيندرج كإشعار للإدارة (مرة واحدة في اليوم).

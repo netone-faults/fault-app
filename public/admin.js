@@ -1068,6 +1068,13 @@
     return `${AR_MONTHS[month - 1] || ''} ${txt.slice(0, 4)}`.trim();
   }
 
+  function periodLabel(iso) {
+    if (!iso) return '';
+    try {
+      return new Date(iso).toLocaleDateString('ar-EG', { day: 'numeric', month: 'long' });
+    } catch (e) { return ''; }
+  }
+
   async function loadReport() {
     const data = await api('/api/admin/report/today');
     const s = data.stats || {};
@@ -1127,13 +1134,27 @@
       </div>
       <div class="fa-section">
         <div class="fa-section-head"><h2>حساب الشهر — ${esc(monthLabel(month.label))}</h2></div>
-        <p class="fa-hint">${esc(month.closed || 0)} عطل اتقفل الشهر ده · ${esc(month.newTickets || 0)} بلاغ جديد.</p>
+        <p class="fa-hint">${esc(month.closed || 0)} عطل اتقفل · ${esc(month.newTickets || 0)} بلاغ جديد${month.resetAt ? ` · العدّ من ${esc(periodLabel(month.startAt))}` : ''}.</p>
         ${list(monthRows, 'مفيش فنيين.')}
       </div>
       <div class="fa-section">
         <div class="fa-section-head"><h2>الفريق (آخر أسبوع)</h2></div>
         ${list(techRows, 'مفيش فنيين.')}
       </div>`;
+  }
+
+  const reportResetBtn = $('report-reset');
+  if (reportResetBtn) {
+    reportResetBtn.addEventListener('click', async () => {
+      if (!window.confirm('تصفير عدادات الحساب؟ العدّ هيبدأ من دلوقتي، والبلاغات نفسها مش هتتمسح.')) return;
+      reportResetBtn.disabled = true;
+      try {
+        await api('/api/admin/report/reset', { method: 'POST' });
+        await loadReport();
+        toast('العدادات اتصفّرت.');
+      } catch (e) { toast('التصفير ماجاش. جرب تاني.'); }
+      finally { reportResetBtn.disabled = false; }
+    });
   }
 
   const reportRefreshBtn = $('report-refresh');
