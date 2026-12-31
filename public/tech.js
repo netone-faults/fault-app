@@ -570,22 +570,6 @@
   }
 
   document.addEventListener('click', async (ev) => {
-    const rs = ev.target.closest && ev.target.closest('#t-reply-send');
-    if (rs && state.detail) {
-      const box = $('t-reply');
-      const body = box.value.trim();
-      if (!body) { toast('اكتب الرسالة الأول.'); return; }
-      rs.disabled = true;
-      try {
-        await api(`/api/tech/tickets/${state.detail.id}/reply`, { method: 'POST', body: { body } });
-        box.value = '';
-        toast('اتبعتت للعميل ✅');
-      } catch (e) {
-        toast(e && e.data && e.data.error === 'whatsapp_failed'
-          ? 'اتسجلت بس واتساب مابعتش.' : 'الرسالة مابعتتش. جرب تاني.');
-      } finally { rs.disabled = false; }
-      return;
-    }
     const hb = ev.target.closest && ev.target.closest('#t-history');
     if (!hb || !state.detail) return;
     const box = $('t-history-box');
@@ -635,12 +619,6 @@
           <a class="fa-btn fa-btn-sm" href="tel:+${esc(ticket.phone)}">اتصل بالعميل</a>
           <a class="fa-btn fa-btn-sm" href="${FA.waLink(ticket.phone)}" target="_blank" rel="noopener">واتساب</a>
         </div>
-        <p class="fa-label" style="margin-top:14px">رد على العميل (بيتبعت واتساب)</p>
-        <textarea class="fa-input" id="t-reply" rows="2" placeholder="اكتب رسالتك للعميل…"></textarea>
-        <div class="fa-row">
-          <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="t-reply-send">ابعت للعميل</button>
-          <span class="fa-hint">الرسالة دي بيرد بيها العميل على واتساب.</span>
-        </div>
         <div class="fa-row" style="justify-content:space-between;align-items:center;margin-top:12px">
           <span class="fa-hint">العميل ده بلّغ قبل كده؟</span>
           <button type="button" class="fa-btn fa-btn-sm" data-variant="ghost" id="t-history">بلاغاته السابقة</button>
@@ -666,11 +644,12 @@
         <p class="fa-label">محادثة البلاغ</p>
         <div class="fa-chat" id="t-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() })}</div>
         <div class="fa-reply-bar" id="t-reply-bar" hidden></div>
-        <textarea class="fa-input" id="t-msg" rows="2" placeholder="اكتب ردك للعميل…"></textarea>
+        <textarea class="fa-input" id="t-msg" rows="2" placeholder="اكتب رسالتك…"></textarea>
         <div class="fa-row">
           <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="t-msg-send">إرسال للعميل</button>
-          <span class="fa-hint" id="t-msg-hint"></span>
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="ghost" id="t-msg-send-admin">إرسال للإدارة</button>
         </div>
+        <p class="fa-hint">«للعميل» بتروح واتساب العميل، و«للإدارة» بتروح للمدير بس.</p>
       </div>
 
       <div class="fa-card">
@@ -737,6 +716,22 @@
     $('t-msg').addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) sendChat();
     });
+
+    async function sendToAdmin() {
+      const box = $('t-msg');
+      const body = box.value.trim();
+      if (!body) { toast('اكتب الرسالة الأول.'); return; }
+      const btn = $('t-msg-send-admin');
+      btn.disabled = true;
+      try {
+        await api('/api/tech/chat', { method: 'POST', body: { body } });
+        box.value = '';
+        loadStaffChat();
+        toast('وصلت للإدارة.');
+      } catch (e) { toast('الرسالة مابعتتش. جرب تاني.'); }
+      finally { btn.disabled = false; }
+    }
+    $('t-msg-send-admin').addEventListener('click', sendToAdmin);
 
     $('d-note-add').addEventListener('click', async () => {
       const body = $('d-note').value.trim();

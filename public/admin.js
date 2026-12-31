@@ -686,11 +686,13 @@
         <p class="fa-label">محادثة البلاغ</p>
         <div class="fa-chat" id="d-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf(), activity })}</div>
         <div class="fa-reply-bar" id="d-reply-bar" hidden></div>
-        <textarea class="fa-input" id="d-msg" rows="2" placeholder="اكتب ردك للعميل…"></textarea>
+        <textarea class="fa-input" id="d-msg" rows="2" placeholder="اكتب رسالتك…"></textarea>
         <div class="fa-row">
           <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="d-msg-send">إرسال للعميل</button>
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="ghost" id="d-msg-send-tech">إرسال للفني</button>
           <span class="fa-hint" id="d-msg-hint"></span>
         </div>
+        <p class="fa-hint">«للعميل» بتروح واتساب العميل، و«للفني» بتروح شات الفني المسؤول عن البلاغ.</p>
       </div>
 
       <div class="fa-card">
@@ -792,6 +794,23 @@
     }
 
     $('d-msg-send').addEventListener('click', sendReply);
+
+    async function sendToTech() {
+      const box = $('d-msg');
+      const body = box.value.trim();
+      if (!body) { toast('اكتب الرسالة الأول.'); return; }
+      if (!ticket.technician || !ticket.technician.id) { toast('البلاغ لسه متبعتش لفني.'); return; }
+      const btn = $('d-msg-send-tech');
+      btn.disabled = true;
+      try {
+        await api(`/api/admin/technicians/${ticket.technician.id}/chat`, { method: 'POST', body: { body } });
+        box.value = '';
+        replier.clear();
+        toast(`وصلت لـ${ticket.technician.name || 'الفني'}.`);
+      } catch (e) { toast('الرسالة مابعتتش. جرب تاني.'); }
+      finally { btn.disabled = false; }
+    }
+    $('d-msg-send-tech').addEventListener('click', sendToTech);
     $('d-msg').addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) sendReply();
     });
