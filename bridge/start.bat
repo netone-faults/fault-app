@@ -1,5 +1,6 @@
 @echo off
 chcp 65001 >nul
+title جسر المايكروتك
 cd /d "%~dp0"
 where node >nul 2>nul
 if errorlevel 1 (
@@ -15,4 +16,6 @@ if exist config.json (
 ) else (
   node setup.js
 )
+echo.
+echo الجسر وقف. لو ده حصل لوحده، افتح start.bat تاني.
 pause

@@ -1,80 +1,104 @@
 #!/usr/bin/env node
 'use strict';
-// إعداد أول مرة: بيسأل على بيانات الراوتر والكود، ويكتب config.json، وبعدها بيشغّل الجسر.
+/*
+ * إعداد جسر المايكروتك من المتصفح.
+ * بيشغّل صفحة صغيرة على الجهاز نفسه، تفتح لوحدها، تملأ فيها الراوترات وتدوس حفظ،
+ * وبعدها بيكتب config.json ويبدأ يشتغل على طول.
+ */
+const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const readline = require('readline');
+const { exec } = require('child_process');
 
-const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+const PORT = 8099;
+const CONFIG_PATH = path.join(__dirname, 'config.json');
+const PAGE_PATH = path.join(__dirname, 'setup.html');
 
-function ask(question, fallback) {
-  return new Promise((resolve) => {
-    rl.question(question + (fallback ? ' [' + fallback + ']: ' : ': '), (answer) => {
-      const v = String(answer || '').trim();
-      resolve(v || fallback || '');
-    });
-  });
+function readConfig() {
+  try { return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')); } catch (e) { return {}; }
 }
 
-// باسورد من غير ما يبان على الشاشة
-function askHidden(question) {
-  return new Promise((resolve) => {
-    process.stdout.write(question + ': ');
-    const stdin = process.stdin;
-    const wasRaw = stdin.isRaw;
-    if (stdin.isTTY) stdin.setRawMode(true);
-    let value = '';
-    const onData = (buf) => {
-      const str = buf.toString('utf8');
-      for (const ch of str) {
-        if (ch === '\r' || ch === '\n') {
-          if (stdin.isTTY) stdin.setRawMode(!!wasRaw);
-          stdin.removeListener('data', onData);
-          process.stdout.write('\n');
-          resolve(value);
+function openBrowser(url) {
+  const cmd = process.platform === 'win32'
+    ? `start "" "${url}"`
+    : (process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`);
+  exec(cmd, () => {});
+}
+
+function sendJson(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' });
+  res.end(body);
+}
+
+function startSetup() {
+  const server = http.createServer((req, res) => {
+    if (req.method === 'GET' && (req.url === '/' || req.url.startsWith('/?'))) {
+      fs.readFile(PAGE_PATH, (err, buf) => {
+        if (err) { res.writeHead(500); res.end('setup.html مش موجود جنب الملفات'); return; }
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(buf);
+      });
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/api/current') {
+      sendJson(res, 200, readConfig());
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/api/save') {
+      let body = '';
+      req.on('data', (c) => { body += c; if (body.length > 1e6) req.destroy(); });
+      req.on('end', () => {
+        let data;
+        try { data = JSON.parse(body); } catch (e) { sendJson(res, 400, { error: 'بيانات غير مفهومة' }); return; }
+        const routers = Array.isArray(data.routers) ? data.routers.filter((r) => r && r.host) : [];
+        if (!data.token) { sendJson(res, 400, { error: 'كود الربط ناقص' }); return; }
+        if (!routers.length) { sendJson(res, 400, { error: 'ضيف راوتر واحد على الأقل' }); return; }
+        const cfg = {
+          appUrl: data.appUrl || 'https://fault-app-pi.vercel.app',
+          token: String(data.token),
+          everySeconds: Number(data.everySeconds) || 60,
+          routers: routers.map((r, i) => ({
+            name: String(r.name || r.host || ('راوتر ' + (i + 1))).slice(0, 80),
+            host: String(r.host).trim(),
+            port: Number(r.port) || 8728,
+            user: String(r.user || 'admin').trim(),
+            pass: String(r.pass || ''),
+          })),
+        };
+        try {
+          fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), 'utf8');
+        } catch (e) {
+          sendJson(res, 500, { error: 'مش قادر أكتب الملف: ' + e.message });
           return;
         }
-        if (ch === '\u0003') { process.stdout.write('\n'); process.exit(0); }
-        if (ch === '\u007f' || ch === '\b') { value = value.slice(0, -1); continue; }
-        value += ch;
-      }
-    };
-    stdin.on('data', onData);
+        sendJson(res, 200, { ok: true, count: cfg.routers.length });
+        setTimeout(() => {
+          server.close();
+          console.log('');
+          console.log('تم حفظ ' + cfg.routers.length + ' راوتر. بنشغّل الجسر…');
+          require('./router-bridge.js');
+        }, 400);
+      });
+      return;
+    }
+    res.writeHead(404); res.end('not found');
+  });
+
+  server.on('error', (e) => {
+    console.error('مش قادر أفتح صفحة الإعداد: ' + e.message);
+    console.error('اقفل أي برنامج تاني على البورت ' + PORT + ' وجرب تاني.');
+    process.exit(1);
+  });
+
+  server.listen(PORT, '127.0.0.1', () => {
+    const url = 'http://127.0.0.1:' + PORT + '/';
+    console.log('');
+    console.log('صفحة الإعداد فتحت في المتصفح: ' + url);
+    console.log('لو مفتحتش لوحدها، افتح الرابط ده في المتصفح.');
+    console.log('');
+    openBrowser(url);
   });
 }
 
-async function main() {
-  console.log('');
-  console.log('=== إعداد جسر المايكروتك ===');
-  console.log('هنضيف الراوترات واحد واحد. سيبه فاضي واضغط Enter لما تخلص.');
-  console.log('');
-  const appUrl = await ask('عنوان البرنامج', 'https://fault-app-pi.vercel.app');
-  const token = await ask('كود الربط من صفحة «المايكروتك» في البرنامج');
-  const every = await ask('كل كام ثانية يقرأ من الراوترات', '60');
-  console.log('');
-  const routers = [];
-  for (;;) {
-    const name = await ask('اسم المنطقة أو الراوتر رقم ' + (routers.length + 1) + ' (Enter لو خلصت)');
-    if (!name) break;
-    const host = await ask('عنوانه (IP أو DDNS)');
-    if (!host) break;
-    const user = await ask('اسم المستخدم', 'admin');
-    const pass = await askHidden('الباسورد (مش هيبان)');
-    routers.push({ name, host, port: 8728, user, pass });
-    console.log('  ✓ اتضاف ' + name);
-    console.log('');
-  }
-  if (!routers.length) {
-    console.log('مفيش راوترات. شغّل setup.js تاني لما يكون عندك بيانات.');
-    process.exit(1);
-  }
-  const cfg = { appUrl, token, everySeconds: Number(every) || 60, routers };
-  fs.writeFileSync(path.join(__dirname, 'config.json'), JSON.stringify(cfg, null, 2), 'utf8');
-  console.log('');
-  console.log('تم حفظ ' + routers.length + ' راوتر. بنشغّل الجسر… (سيب الشاشة مفتوحة)');
-  console.log('');
-  rl.close();
-  require('./router-bridge.js');
-}
-
-main().catch((e) => { console.error('حصلت مشكلة: ' + (e && e.message ? e.message : e)); process.exit(1); });
+startSetup();

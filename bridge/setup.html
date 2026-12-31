@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>إعداد جسر المايكروتك</title>
+<style>
+  :root { --ink:#0c2723; --ink2:#4c625d; --line:#dbe6e1; --brand:#0f3d34; --bg:#eef4f1; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:"Segoe UI", Tahoma, Arial, sans-serif; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 24px 16px 80px; }
+  h1 { font-size: 22px; margin: 0 0 6px; color: var(--brand); }
+  p.hint { color: var(--ink2); font-size: 14px; margin: 0 0 18px; line-height: 1.7; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:16px; }
+  label { display:block; font-size:13px; color:var(--ink2); margin:10px 0 4px; }
+  input { width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:10px; font-size:15px; font-family:inherit; }
+  input.ltr { direction:ltr; text-align:left; }
+  .row { display:grid; grid-template-columns: 1.1fr 1.3fr 0.9fr 1fr 44px; gap:8px; align-items:end; margin-bottom:8px; }
+  .row .cell { min-width:0; }
+  .row .cell label { margin-top:0; }
+  button { font-family:inherit; font-size:15px; border-radius:10px; border:1px solid var(--line); background:#fff; padding:11px 16px; cursor:pointer; }
+  button.primary { background:var(--brand); color:#fff; border-color:var(--brand); font-weight:600; }
+  button.del { padding:11px 0; color:#8f2318; }
+  .actions { display:flex; gap:10px; align-items:center; margin-top:16px; }
+  .ok { background:#ddf3e3; color:#14612f; border-color:#b6e2c4; padding:14px; border-radius:12px; font-size:15px; line-height:1.7; }
+  .err { background:#fbe6e4; color:#8f2318; padding:14px; border-radius:12px; font-size:15px; }
+  .head { display:grid; grid-template-columns: 1.1fr 1.3fr 0.9fr 1fr 44px; gap:8px; font-size:12px; color:var(--ink2); margin-bottom:6px; }
+  @media (max-width: 620px) { .row, .head { grid-template-columns: 1fr 1fr; } .head { display:none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>إعداد جسر المايكروتك</h1>
+  <p class="hint">املأ البيانات مرة واحدة واضغط حفظ. البرنامج هيبدأ يقرأ من الراوترات على طول.</p>
+
+  <div class="card">
+    <label for="appUrl">عنوان البرنامج</label>
+    <input id="appUrl" class="ltr" value="https://fault-app-pi.vercel.app">
+    <label for="token">كود الربط (من صفحة «المايكروتك» في البرنامج)</label>
+    <input id="token" class="ltr" placeholder="الصق الكود هنا">
+    <label for="every">كل كام ثانية يقرأ من الراوترات</label>
+    <input id="every" class="ltr" value="60" inputmode="numeric">
+  </div>
+
+  <div class="card">
+    <div class="head">
+      <span>اسم المنطقة</span><span>العنوان (IP أو DDNS)</span><span>المستخدم</span><span>الباسورد</span><span></span>
+    </div>
+    <div id="rows"></div>
+    <div class="actions">
+      <button type="button" id="add">+ ضيف راوتر</button>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button type="button" class="primary" id="save">حفظ وتشغيل</button>
+    <span id="msg"></span>
+  </div>
+</div>
+
+<script>
+  var rows = document.getElementById('rows');
+
+  function addRow(data) {
+    data = data || {};
+    var div = document.createElement('div');
+    div.className = 'row';
+    div.innerHTML =
+      '<div class="cell"><label>المنطقة</label><input class="name" placeholder="مثال: المنصورة" value="' + (data.name || '') + '"></div>' +
+      '<div class="cell"><label>العنوان</label><input class="host ltr" placeholder="192.168.88.1" value="' + (data.host || '') + '"></div>' +
+      '<div class="cell"><label>المستخدم</label><input class="user ltr" value="' + (data.user || 'admin') + '"></div>' +
+      '<div class="cell"><label>الباسورد</label><input class="pass ltr" type="password" value="' + (data.pass || '') + '"></div>' +
+      '<div class="cell"><button type="button" class="del" title="امسح">✕</button></div>';
+    div.querySelector('.del').addEventListener('click', function () {
+      if (rows.children.length > 1) div.remove();
+    });
+    rows.appendChild(div);
+  }
+
+  document.getElementById('add').addEventListener('click', function () { addRow(); });
+
+  document.getElementById('save').addEventListener('click', function () {
+    var msg = document.getElementById('msg');
+    var list = [];
+    Array.prototype.forEach.call(rows.children, function (row) {
+      var name = row.querySelector('.name').value.trim();
+      var host = row.querySelector('.host').value.trim();
+      var user = row.querySelector('.user').value.trim() || 'admin';
+      var pass = row.querySelector('.pass').value;
+      if (!host) return;
+      list.push({ name: name || host, host: host, port: 8728, user: user, pass: pass });
+    });
+    var token = document.getElementById('token').value.trim();
+    if (!token) { msg.innerHTML = '<span class="err">حط كود الربط الأول.</span>'; return; }
+    if (!list.length) { msg.innerHTML = '<span class="err">ضيف راوتر واحد على الأقل.</span>'; return; }
+    msg.textContent = 'بنحفظ…';
+    fetch('/api/save', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        appUrl: document.getElementById('appUrl').value.trim() || 'https://fault-app-pi.vercel.app',
+        token: token,
+        everySeconds: Number(document.getElementById('every').value) || 60,
+        routers: list,
+      }),
+    }).then(function (r) { return r.json(); }).then(function (res) {
+      if (res && res.ok) {
+        msg.innerHTML = '<span class="ok">اتحفظ. البرنامج شغال دلوقتي — سيب الشاشة السودة مفتوحة، وتقدر تقفل الصفحة دي.</span>';
+        document.getElementById('save').disabled = true;
+      } else {
+        msg.innerHTML = '<span class="err">' + ((res && res.error) || 'حصلت مشكلة') + '</span>';
+      }
+    }).catch(function (e) {
+      msg.innerHTML = '<span class="err">مش قادر أحفظ: ' + e.message + '</span>';
+    });
+  });
+
+  fetch('/api/current').then(function (r) { return r.json(); }).then(function (cfg) {
+    if (cfg && cfg.token) document.getElementById('token').value = cfg.token;
+    if (cfg && cfg.appUrl) document.getElementById('appUrl').value = cfg.appUrl;
+    if (cfg && cfg.everySeconds) document.getElementById('every').value = cfg.everySeconds;
+    if (cfg && cfg.routers && cfg.routers.length) cfg.routers.forEach(function (r) { addRow(r); });
+    else { addRow(); addRow(); addRow(); }
+  }).catch(function () { addRow(); addRow(); addRow(); });
+</script>
+</body>
+</html>
