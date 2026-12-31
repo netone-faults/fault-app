@@ -627,14 +627,9 @@
       </div>
 
       <div class="fa-card">
-        <p class="fa-label">الشغل</p>
+        <p class="fa-label">الحالة</p>
         <div class="fa-statusbar" id="d-status">${statusButtons}</div>
 
-        <p class="fa-label">تسجيل صوتي</p>
-        <div id="d-rec"></div>
-      </div>
-
-      <div class="fa-card">
         <p class="fa-label">محادثة البلاغ</p>
         <div class="fa-chat" id="t-chat">${chatThread(ticket.messages, { empty: 'لسه مفيش رسايل على البلاغ ده.', me: meOf() })}</div>
         <div class="fa-reply-bar" id="t-reply-bar" hidden></div>
@@ -645,6 +640,9 @@
           <button type="button" class="fa-btn fa-btn-sm" data-variant="ghost" id="t-msg-note">ملاحظة</button>
         </div>
         <p class="fa-hint">«للعميل» بتروح واتساب العميل، و«للإدارة» بتروح للمدير بس، و«ملاحظة» بتتسجل على البلاغ وتظهر للعميل في صفحة المتابعة.</p>
+
+        <p class="fa-label">تسجيل صوتي</p>
+        <div id="d-rec"></div>
       </div>
 
       <div class="fa-card">
