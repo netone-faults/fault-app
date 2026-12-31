@@ -246,6 +246,35 @@ async function pushToApp(cfg, routerName, subscribers) {
 
 function stamp() { return new Date().toLocaleString('ar-EG'); }
 
+// سجل بسيط في ملف جنب البرنامج، عشان يبقى فيه أثر لو اشتغل في الخلفية.
+const LOG_PATH = path.join(__dirname, 'bridge.log');
+function logLine(line) {
+  const text = '[' + new Date().toISOString() + '] ' + line;
+  console.log(line);
+  try {
+    try {
+      const st = fs.statSync(LOG_PATH);
+      if (st.size > 2 * 1024 * 1024) fs.writeFileSync(LOG_PATH, '', 'utf8');
+    } catch (e) { /* أول مرة */ }
+    fs.appendFileSync(LOG_PATH, text + '\n', 'utf8');
+  } catch (e) { /* مش مشكلة لو ماقدرش يكتب */ }
+}
+
+// نسخة واحدة بس: لو فيه نسخة شغالة، دي تقفل نفسها.
+function singleInstance() {
+  return new Promise((resolve) => {
+    const guard = net.createServer();
+    guard.once('error', (e) => {
+      if (e && e.code === 'EADDRINUSE') {
+        console.log('الجسر شغال بالفعل في نسخة تانية — مش هفتح نسخة جديدة.');
+        process.exit(0);
+      }
+      resolve();
+    });
+    guard.listen(8098, '127.0.0.1', () => { guard.unref(); resolve(); });
+  });
+}
+
 async function cycle(cfg) {
   let okCount = 0;
   for (const router of cfg.routerList) {
@@ -254,27 +283,28 @@ async function cycle(cfg) {
       const online = list.filter((s) => s.online).length;
       await pushToApp(cfg, router.name, list);
       okCount += 1;
-      console.log('[' + stamp() + '] ' + router.name + ' — ' + online + ' متصل من ' + list.length);
+      logLine('[' + stamp() + '] ' + router.name + ' — ' + online + ' متصل من ' + list.length);
     } catch (e) {
-      console.error('[' + stamp() + '] ' + router.name + ' مشكلة: ' + (e && e.message ? e.message : e));
+      logLine('[' + stamp() + '] ' + router.name + ' مشكلة: ' + (e && e.message ? e.message : e));
     }
   }
   if (!okCount) throw new Error('مفيش راوتر واحد رد');
 }
 
 async function main() {
+  await singleInstance();
   const cfg = loadConfig();
   if (!cfg.token) { console.error('ناقص في config.json: token'); process.exit(1); }
   if (!cfg.routerList.length) { console.error('ناقص في config.json: routers'); process.exit(1); }
-  console.log('جسر المايكروتك شغال — ' + cfg.routerList.length + ' راوتر، كل ' + cfg.everySeconds + ' ثانية.');
-  cfg.routerList.forEach((r) => console.log('  · ' + r.name + ' → ' + r.host + ':' + r.port));
+  logLine('جسر المايكروتك شغال — ' + cfg.routerList.length + ' راوتر، كل ' + cfg.everySeconds + ' ثانية.');
+  cfg.routerList.forEach((r) => logLine('  · ' + r.name + ' → ' + r.host + ':' + r.port));
   let stopped = false;
   process.on('SIGINT', () => { stopped = true; console.log('وقف.'); process.exit(0); });
 
   const run = async () => {
     if (stopped) return;
     try { await cycle(cfg); }
-    catch (e) { console.error('[' + stamp() + '] مشكلة: ' + (e && e.message ? e.message : e)); }
+    catch (e) { logLine('[' + stamp() + '] مشكلة: ' + (e && e.message ? e.message : e)); }
     if (!stopped) setTimeout(run, cfg.everySeconds * 1000);
   };
   run();
