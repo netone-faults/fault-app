@@ -1,21 +1,20 @@
 @echo off
 chcp 65001 >nul
-title جسر المايكروتك
 cd /d "%~dp0"
 where node >nul 2>nul
-if errorlevel 1 (
-  echo.
-  echo Node.js مش متسطّب على الجهاز ده.
-  echo نزّله من https://nodejs.org/en/download  واختار Windows Installer، وبعدها افتح الملف ده تاني.
-  echo.
-  pause
-  exit /b 1
-)
-if exist config.json (
-  node router-bridge.js
-) else (
-  node setup.js
-)
+if errorlevel 1 goto nonode
+if exist config.json goto run
+node setup.js
+goto end
+:run
+node router-bridge.js
+goto end
+:nonode
 echo.
-echo الجسر وقف. لو ده حصل لوحده، افتح start.bat تاني.
+echo Node.js is not installed on this computer.
+echo Download it from https://nodejs.org/en/download  (Windows Installer LTS)
+echo Then open start.bat again.
+echo.
+pause
+:end
 pause
