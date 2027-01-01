@@ -1198,6 +1198,218 @@ router.post('/admin/mass-outage', wrap(async (req, res) => {
   res.status(201).json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages) });
 }));
 
+// ===== رسالة واتساب جماعية لكل المشتركين (قالب معتمد من ميتا) =====
+// مابتتبعتش غير من بلاغ عام، وبضغطة إدارة مؤكدة — مفيش أي إرسال تلقائي.
+const BROADCAST_CAP = 100; // أقصى عدد في الضغطة الواحدة
+const BROADCAST_BUDGET_MS = 25000; // ميزانية الوقت عشان الطلب يخلص قبل مهلة Vercel
+const BROADCAST_PAUSE_MS = 120; // فاصل بسيط بين الرسايل
+const broadcastLocks = new Set();
+
+function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
+
+// مين هيستلم: كل المشتركين اللي عندهم رقم موبايل صالح، ومحدودين بمنطقة البلاغ
+// العام لو هو على منطقة/راوتر معين (عشان رسالة «عطل في منطقتك» ماتروحش لحد تاني).
+async function broadcastRecipients(ticket) {
+  const rows = await db.many(
+    `select id, phone, name, area from customers
+      where coalesce(phone, '') <> '' order by id`
+  );
+  const seen = new Set();
+  const all = [];
+  for (const r of rows) {
+    const phone = domain.normalizePhone(r.phone);
+    if (!domain.isValidEgyptPhone(phone) || seen.has(phone)) continue;
+    seen.add(phone);
+    all.push({ phone, name: r.name || null, area: r.area || null });
+  }
+  const zone = String(ticket.area || '').trim();
+  if (!zone || zone === domain.ALL_AREAS) return { scope: 'all', zone: null, list: all };
+
+  const phones = new Set();
+  const subs = await db.many(
+    `select distinct phone from router_subscribers where lower(trim(router)) = lower($1)`, [zone]
+  ).catch(() => []);
+  for (const s of subs) {
+    const p = domain.normalizePhone(s.phone);
+    if (p) phones.add(p);
+  }
+  const linked = await db.many(
+    `select distinct phone from tickets
+      where mass_id = $1 and coalesce(phone, '') <> ''`, [ticket.id]
+  ).catch(() => []);
+  for (const s of linked) {
+    const p = domain.normalizePhone(s.phone);
+    if (p) phones.add(p);
+  }
+  const list = all.filter((c) => phones.has(c.phone)
+    || (c.area && c.area.trim().toLowerCase() === zone.toLowerCase()));
+  return { scope: 'area', zone, list };
+}
+
+// مين اتبعتله فعلًا على البلاغ ده — بنعتمد على سجل رسايل واتساب نفسه (مفيش جدول جديد).
+async function broadcastProgress(ticketId) {
+  const sent = await db.many(
+    `select distinct phone from wa_messages
+      where ticket_id = $1 and type = 'template' and status = 'sent' and phone is not null`, [ticketId]
+  );
+  const failed = await db.many(
+    `select distinct phone from wa_messages
+      where ticket_id = $1 and type = 'template' and status = 'failed' and phone is not null`, [ticketId]
+  );
+  const sentSet = new Set(sent.map((r) => r.phone));
+  const failedSet = new Set(failed.map((r) => r.phone).filter((p) => !sentSet.has(p)));
+  return { sentSet, failedSet };
+}
+
+function broadcastTemplate(settings) {
+  const name = String(settings.broadcast_template || '').trim();
+  const lang = String(settings.broadcast_lang || 'ar').trim() || 'ar';
+  return { name, lang };
+}
+
+// متغيرات القالب بالترتيب: {{1}} اسم العميل، {{2}} المنطقة.
+function templateParams(info, recipient) {
+  const count = Number(info && info.vars) || 0;
+  if (!count) return [];
+  const values = [
+    (recipient && recipient.name) || 'عميلنا',
+    (recipient && recipient.area) || 'منطقتك',
+  ];
+  return values.slice(0, count);
+}
+
+function renderTemplate(body, params) {
+  return String(body || '').replace(/\{\{\s*(\d+)\s*\}\}/g, (match, index) => {
+    const value = params[Number(index) - 1];
+    return value == null ? match : String(value);
+  });
+}
+
+// أخطاء مالهاش معنى إننا نكمل بعدها (قالب مش معتمد، مفيش وسيلة دفع، توكن بايظ).
+function isFatalWaError(message) {
+  const msg = String(message || '');
+  const code = (msg.match(/"code"\s*:\s*(\d+)/) || [])[1];
+  return ['131042', '131044', '131045', '132001', '132000', '132005', '132007', '131030', '190', '102']
+    .includes(code);
+}
+
+// كام واحد هيستلم وإيه النص بالظبط — قبل أي إرسال.
+router.get('/admin/tickets/:id/broadcast', wrap(async (req, res) => {
+  const ticket = await domain.getTicketById(req.params.id);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  if (ticket.problem !== 'mass') return res.status(400).json({ error: 'الرسالة الجماعية في البلاغ العام بس.' });
+  const settings = await domain.getSettings();
+  const { name, lang } = broadcastTemplate(settings);
+  const scope = await broadcastRecipients(ticket);
+  const { sentSet, failedSet } = await broadcastProgress(ticket.id);
+  const remaining = scope.list.filter((r) => !sentSet.has(r.phone));
+  const sample = remaining[0] || scope.list[0] || null;
+  const info = await wa.templateInfo(name, lang).catch(() => ({ known: false }));
+  const params = templateParams(info, sample);
+  res.json({
+    total: scope.list.length,
+    sent: sentSet.size,
+    failed: failedSet.size,
+    remaining: remaining.length,
+    cap: BROADCAST_CAP,
+    scope: scope.scope,
+    zone: scope.zone,
+    waConfigured: wa.isConfigured(),
+    template: {
+      name,
+      lang,
+      known: !!info.known,
+      exists: info.exists !== false,
+      status: info.status || null,
+      approved: info.known && info.exists !== false && info.status === 'APPROVED',
+      vars: info.vars || 0,
+      body: info.body || '',
+      preview: info.body ? renderTemplate(info.body, params) : '',
+      sampleName: sample ? sample.name : null,
+    },
+  });
+}));
+
+// الإرسال نفسه: دفعة محدودة، فاصل بين الرسايل، وبنوقف فورًا لو ميتا رفضت لسبب جوهري.
+router.post('/admin/tickets/:id/broadcast', wrap(async (req, res) => {
+  const user = await auth.currentUser(req);
+  const ticket = await domain.getTicketById(req.params.id);
+  if (!ticket) return res.status(404).json({ error: 'not_found' });
+  if (ticket.problem !== 'mass') return res.status(400).json({ error: 'الرسالة الجماعية في البلاغ العام بس.' });
+  if (!req.body || req.body.confirm !== true) return res.status(400).json({ error: 'الإرسال محتاج تأكيد.' });
+  const settings = await domain.getSettings();
+  const { name, lang } = broadcastTemplate(settings);
+  if (!name) return res.status(400).json({ error: 'مفيش قالب محدد في الإعدادات.' });
+  if (!wa.isConfigured()) return res.status(400).json({ error: 'الواتساب مش متظبط على السيرفر.' });
+  if (broadcastLocks.has(ticket.id)) {
+    return res.status(409).json({ error: 'فيه إرسال شغال على البلاغ ده بالفعل — استنى لحد ما يخلص.' });
+  }
+
+  const info = await wa.templateInfo(name, lang).catch(() => ({ known: false }));
+  if (info.known && info.exists === false) {
+    return res.status(400).json({
+      error: wa.explainError('graph 400: {"error":{"code":132001}}'),
+      code: 'template_missing',
+    });
+  }
+  if (info.known && info.exists && info.status && info.status !== 'APPROVED') {
+    return res.status(400).json({
+      error: `القالب «${name}» حالته ${info.status} — لازم يبقى APPROVED على ميتا قبل ما نبعته.`,
+      code: 'template_not_approved',
+    });
+  }
+
+  broadcastLocks.add(ticket.id);
+  try {
+    const scope = await broadcastRecipients(ticket);
+    const { sentSet } = await broadcastProgress(ticket.id);
+    const queue = scope.list.filter((r) => !sentSet.has(r.phone)).slice(0, BROADCAST_CAP);
+    const deadline = Date.now() + BROADCAST_BUDGET_MS;
+    let sent = 0;
+    let failed = 0;
+    let stopReason = null;
+    let timedOut = false;
+    for (const recipient of queue) {
+      if (Date.now() > deadline) { timedOut = true; break; }
+      const params = templateParams(info, recipient);
+      const result = await wa.sendTemplate(recipient.phone, {
+        name, lang, params, meta: { ticketId: ticket.id },
+      }).catch((err) => ({ error: err.message }));
+      if (result && result.ok) {
+        sent += 1;
+      } else {
+        failed += 1;
+        const reason = wa.explainError(result && result.error);
+        if (!stopReason) stopReason = reason;
+        if (isFatalWaError(result && result.error)) break;
+      }
+      await sleep(BROADCAST_PAUSE_MS);
+    }
+
+    const after = await broadcastProgress(ticket.id);
+    const remaining = scope.list.filter((r) => !after.sentSet.has(r.phone)).length;
+    if (sent || failed) {
+      await domain.addEvent(ticket.id, {
+        type: 'note',
+        body: `رسالة جماعية «${name}»: اتبعتت لـ ${sent}${failed ? ` وفشلت لـ ${failed}` : ''}${remaining ? ` — فاضل ${remaining}` : ' — خلصت'}`,
+        actorType: 'admin',
+        actorName: user ? user.name : null,
+        visible: false,
+      }).catch(() => {});
+    }
+    res.json({
+      sent,
+      failed,
+      remaining,
+      total: scope.list.length,
+      cap: BROADCAST_CAP,
+      message: stopReason || (timedOut ? 'الوقت خلص والباقي محتاج ضغطة تانية.' : null),
+    });
+  } finally {
+    broadcastLocks.delete(ticket.id);
+  }
+}));
+
 // تحديد ميعاد زيارة الفني للعميل.
 router.post('/admin/tickets/:id/visit', wrap(async (req, res) => {
   const ticket = await domain.getTicketById(req.params.id);
@@ -1506,6 +1718,8 @@ router.patch('/admin/settings', wrap(async (req, res) => {
   if (typeof body.notify_whatsapp_on_close === 'boolean') patch.notify_whatsapp_on_close = body.notify_whatsapp_on_close;
   if (typeof body.auto_reply === 'string') patch.auto_reply = body.auto_reply.trim().slice(0, 500);
   if (typeof body.welcome_message === 'string') patch.welcome_message = body.welcome_message.trim().slice(0, 900);
+  if (typeof body.broadcast_template === 'string') patch.broadcast_template = body.broadcast_template.trim().slice(0, 80);
+  if (typeof body.broadcast_lang === 'string') patch.broadcast_lang = (body.broadcast_lang.trim().slice(0, 10) || 'ar');
   // الشعار بيتحفظ في صف مستقل (مش جوه إعدادات التطبيق) عشان ميتقراش مع كل طلب.
   let logoChanged = false;
   let logo = null;

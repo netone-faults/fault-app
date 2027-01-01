@@ -444,6 +444,43 @@
       } catch (e) { toast('الحفظ ماجاش. جرب تاني.'); as.disabled = false; }
       return;
     }
+    const bc = ev.target.closest && ev.target.closest('#d-broadcast');
+    if (bc && state.detail) {
+      bc.disabled = true;
+      const note = $('d-broadcast-note');
+      try {
+        const info = await api(`/api/admin/tickets/${state.detail.id}/broadcast`);
+        if (!info.remaining) { toast('مفيش حد فاضل يتبعتله على البلاغ ده.'); bc.disabled = false; return; }
+        const t = info.template || {};
+        const lines = [];
+        if (t.preview) lines.push(`النص اللي هيتبعت:\n«${t.preview}»\n`);
+        else lines.push(`القالب: ${t.name} (${t.lang}) — النص مش متاح للتأكيد.\n`);
+        lines.push(info.scope === 'area'
+          ? `هيتبعت لـ ${info.remaining} من مشتركين «${info.zone}» (المسجلين ${info.total}).`
+          : `هيتبعت لـ ${info.remaining} من ${info.total} مشترك عندهم رقم واتساب.`);
+        if (info.sent) lines.push(`اتبعت قبل كده لـ ${info.sent}، مش هيتبعتلهم تاني.`);
+        if (info.failed) lines.push(`فشلت قبل كده لـ ${info.failed}، وهيتم إعادة المحاولة ليهم.`);
+        if (t.known && t.exists === false) lines.push('⚠️ القالب ده مش موجود على حساب واتساب.');
+        else if (t.approved === false) lines.push(`⚠️ القالب حالته ${t.status || 'مش معروف'}، ولازم APPROVED.`);
+        else if (!t.known) lines.push('⚠️ مش قادر أتأكد إن القالب معتمد من ميتا.');
+        if (info.remaining > info.cap) lines.push(`هيتبعت ${info.cap} في المرة، وتدوس تاني تكمل الباقي.`);
+        lines.push('متأكد؟');
+        if (!confirm(lines.join('\n'))) { bc.disabled = false; return; }
+        const out = await api(`/api/admin/tickets/${state.detail.id}/broadcast`, {
+          method: 'POST', body: { confirm: true },
+        });
+        const summary = `اتبعت ${out.sent}${out.failed ? ` · فشل ${out.failed}` : ''}${out.remaining ? ` · فاضل ${out.remaining}` : ' · خلصت'}`;
+        toast(out.message ? `${summary} — ${out.message}` : summary);
+        if (note) note.textContent = summary;
+        loadTickets(true).catch(() => {});
+      } catch (e) {
+        const msg = (e && e.message) || 'الإرسال ماحصلش.';
+        toast(msg);
+        if (note) note.textContent = msg;
+      }
+      bc.disabled = false;
+      return;
+    }
     const vs = ev.target.closest && ev.target.closest('#d-visit-save');
     if (vs && state.detail) {
       const val = $('d-visit').value;
@@ -805,6 +842,12 @@
           <input class="fa-input" id="d-area-new" placeholder="اسم المنطقة أو البرج" autocomplete="off">
         </div>
         <p class="fa-hint">${ticket.massId ? 'البلاغ ده متربط بعطل عام مفتوح.' : 'لما تحدد المنطقة، أي عطل عام في نفس المنطقة هيتلزق بيه أوتوماتيك.'}</p>
+        ${ticket.problem === 'mass' ? `
+        <p class="fa-label">رسالة واتساب جماعية</p>
+        <div class="fa-row">
+          <button type="button" class="fa-btn fa-btn-sm" data-variant="primary" id="d-broadcast">إرسال لكل المشتركين</button>
+        </div>
+        <p class="fa-hint" id="d-broadcast-note">هيعرضلك عدد المستلمين والنص قبل أي إرسال. مفيش أي رسالة بتتبعت لوحدها.</p>` : ''}
 
         <p class="fa-label">ميعاد زيارة الفني</p>
         <div class="fa-row">
@@ -1598,6 +1641,8 @@
     $('s-phone').value = data.settings.admin_phone || '';
     $('s-reply').value = data.settings.auto_reply || '';
     $('s-welcome').value = data.settings.welcome_message || '';
+    $('s-bc-template').value = data.settings.broadcast_template || '';
+    $('s-bc-lang').value = data.settings.broadcast_lang || 'ar';
     $('s-close-notice').checked = data.settings.notify_whatsapp_on_close !== false;
     $('wa-state').textContent = data.whatsappConfigured
       ? 'الواتساب متظبط على السيرفر ✓' : 'الواتساب مش متظبط على السيرفر — ضيف المتغيرات في .env.';
@@ -1777,7 +1822,7 @@
     try {
       const data = await api('/api/admin/settings', {
         method: 'PATCH',
-        body: { business_name: $('s-biz').value.trim(), admin_phone: $('s-phone').value.trim(), auto_reply: $('s-reply').value.trim(), welcome_message: $('s-welcome').value.trim(), notify_whatsapp_on_close: $('s-close-notice').checked },
+        body: { business_name: $('s-biz').value.trim(), admin_phone: $('s-phone').value.trim(), auto_reply: $('s-reply').value.trim(), welcome_message: $('s-welcome').value.trim(), notify_whatsapp_on_close: $('s-close-notice').checked, broadcast_template: $('s-bc-template').value.trim(), broadcast_lang: $('s-bc-lang').value.trim() || 'ar' },
       });
       state.settings = { ...data.settings, __waConfigured: state.settings.__waConfigured };
       $('biz-name').textContent = data.settings.business_name || 'لوحة الإدارة';

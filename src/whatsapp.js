@@ -608,9 +608,59 @@ async function convertInboxToTicket(id, actor = {}) {
   return { ticket };
 }
 
+// تفاصيل قالب معتمد من ميتا: موجود؟ معتمد؟ وفيه كام متغير في نصه.
+// known:false معناه إننا مقدرناش نسأل ميتا (مفيش WA_WABA_ID أو الطلب فشل).
+async function templateInfo(name, lang = 'ar') {
+  const waba = process.env.WA_WABA_ID || '';
+  if (!name || !waba || !isConfigured()) return { known: false };
+  try {
+    const res = await graphFetch(
+      `${waba}/message_templates?fields=name,status,language,components&name=${encodeURIComponent(name)}`
+    );
+    const json = await res.json().catch(() => ({}));
+    const list = Array.isArray(json.data) ? json.data.filter((t) => t.name === name) : [];
+    if (!list.length) return { known: true, exists: false };
+    const wanted = String(lang || 'ar').toLowerCase();
+    const match = list.find((t) => String(t.language || '').toLowerCase().startsWith(wanted)) || list[0];
+    const comps = Array.isArray(match.components) ? match.components : [];
+    const body = (comps.find((c) => String(c.type || '').toUpperCase() === 'BODY') || {}).text || '';
+    const vars = (body.match(/\{\{\s*\d+\s*\}\}/g) || []).length;
+    return {
+      known: true,
+      exists: true,
+      status: String(match.status || '').toUpperCase(),
+      language: match.language || null,
+      body,
+      vars,
+    };
+  } catch (err) {
+    return { known: false, error: err.message };
+  }
+}
+
+// ترجمة أخطاء ميتا لأسباب مفهومة، عشان الزرار مايفضلش ساكت لما الإرسال يفشل.
+function explainError(message) {
+  const msg = String(message || '');
+  const code = (msg.match(/"code"\s*:\s*(\d+)/) || [])[1];
+  if (/whatsapp_not_configured/.test(msg)) return 'الواتساب مش متظبط على السيرفر.';
+  if (code === '131042' || code === '131044' || code === '131045') {
+    return 'حساب واتساب مفيهوش وسيلة دفع، فميتا بترفض تبعت الرسايل دي. لازم تضيف كارت من Meta Business Settings ← WhatsApp Manager ← Billing.';
+  }
+  if (code === '132001' || code === '132000' || code === '132005' || code === '132007') {
+    return 'القالب مش موجود أو مش معتمد على حساب واتساب، أو المتغيرات مش متطابقة. لازم القالب يتعمل ويتعتمد من ميتا الأول.';
+  }
+  if (code === '131030') return 'الرقم اللي بتبعت منه في وضع التجربة، فلازم المستلم يتضاف في قايمة الأرقام المسموحة الأول.';
+  if (code === '131047') return 'فات ٢٤ ساعة على آخر رسالة من العميل، والرسالة الحرة مش مسموحة — لازم قالب معتمد.';
+  if (code === '131026') return 'الرقم مش متاح على واتساب.';
+  if (code === '130429' || code === '131056') return 'ميتا وقفت الإرسال مؤقتًا لأن الرسايل كتيرة في وقت قصير. استنى شوية وجرب تاني.';
+  if (code === '190' || code === '102') return 'توكن الواتساب مش شغال — محتاج يتجدد على السيرفر.';
+  return msg.replace(/^graph \d+:\s*/, '').slice(0, 200) || 'فشل غير معروف من واتساب.';
+}
+
 module.exports = {
   isConfigured, verifyChallenge, verifySignature, handleWebhook, ingestMessage, sendTemplate,
   sendText, downloadMedia, notifyTicketReceived, notifyAssigned, notifyFixed,
+  templateInfo, explainError,
   looksLikeFault, isGreeting,
   inboxThreads, inboxThread, ignoreInbox, replyTo, convertInboxToTicket,
 };
