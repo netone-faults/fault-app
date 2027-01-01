@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 
-const VERSION = '3';
+const VERSION = '4';
 const PORT = 8099;
 const CONFIG_PATH = path.join(__dirname, 'config.json');
 const PAGE_PATH = path.join(__dirname, 'setup.html');

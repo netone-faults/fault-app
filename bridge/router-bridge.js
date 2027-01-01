@@ -89,10 +89,22 @@ class RouterClient {
 
   connect() {
     return new Promise((resolve, reject) => {
+      let settled = false;
+      const failOnce = (err) => {
+        if (settled) return;
+        settled = true;
+        try { if (this.sock) this.sock.destroy(); } catch (e) {}
+        reject(err);
+      };
       this.sock = net.createConnection({ host: this.host, port: this.port });
-      this.sock.setTimeout(this.timeoutMs, () => this.fail(new Error('انتهت مدة الاتصال بالراوتر')));
-      this.sock.once('connect', resolve);
-      this.sock.once('error', (e) => { this.fail(e); reject(e); });
+      this.sock.setTimeout(this.timeoutMs, () => failOnce(new Error('الراوتر مبيردّش — اتأكد إنه شغال وإن خدمة api مفتوحة')));
+      this.sock.once('connect', () => { if (!settled) { settled = true; resolve(); } });
+      this.sock.once('error', (e) => {
+        const msg = e && e.code === 'ECONNREFUSED'
+          ? 'الراوتر رفض الاتصال — خدمة api مقفولة (IP → Services → api)'
+          : (e && e.code === 'EHOSTUNREACH' ? 'مفيش طريق للراوتر ده من الكمبيوتر' : (e && e.message) || 'مشكلة في الاتصال');
+        failOnce(new Error(msg));
+      });
       this.sock.on('data', (chunk) => this.onData(chunk));
       this.sock.on('close', () => this.fail(new Error('الاتصال بالراوتر اتقفل')));
     });
@@ -281,7 +293,7 @@ async function main() {
   const cfg = loadConfig();
   if (!cfg.token) { console.error('ناقص في config.json: token'); process.exit(1); }
   if (!cfg.routerList.length) { console.error('ناقص في config.json: routers'); process.exit(1); }
-  logLine('جسر المايكروتك v3 شغال — ' + cfg.routerList.length + ' راوتر، كل ' + cfg.everySeconds + ' ثانية.');
+  logLine('جسر المايكروتك v4 شغال — ' + cfg.routerList.length + ' راوتر، كل ' + cfg.everySeconds + ' ثانية.');
   cfg.routerList.forEach((r) => logLine('  · ' + r.name + ' → ' + r.host + ':' + r.port));
   let stopped = false;
   process.on('SIGINT', () => { stopped = true; console.log('وقف.'); process.exit(0); });
@@ -295,5 +307,10 @@ async function main() {
   run();
 }
 
-if (require.main === module) main();
+if (require.main === module) {
+  main().catch((e) => {
+    console.error('مشكلة في التشغيل: ' + (e && e.message ? e.message : e));
+    process.exitCode = 1;
+  });
+}
 module.exports = { readSubscribers, pushToApp, loadConfig };
