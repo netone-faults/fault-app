@@ -443,6 +443,13 @@ async function getRouterToken() {
   return row && row.value && row.value.token ? row.value.token : null;
 }
 
+// حالة بسيطة: هل الجسر بعت حاجة قبل كده؟ (مفيش أي بيانات مشتركين هنا)
+router.get('/public/router/ping', wrap(async (req, res) => {
+  const row = await db.one(`select value from settings where key = 'router_sync'`);
+  const value = row ? row.value : null;
+  res.json({ last: value && value.at ? value.at : null, routers: value && value.routers ? Object.keys(value.routers).length : 0 });
+}));
+
 router.post('/public/router/sync', wrap(async (req, res) => {
   const token = await getRouterToken();
   const given = String(req.get('x-router-token') || (req.body && req.body.token) || '');
