@@ -310,7 +310,7 @@
       <button type="button" class="fa-item is-${esc(t.status)}" data-id="${t.id}">
         <span class="fa-item-main">
           <span class="fa-item-title">بلاغ ${esc(t.number)} · ${esc(t.name)}</span>
-          <span class="fa-item-meta">${esc(t.problemLabel)} · ${esc(fmtTime(t.createdAt))}${t.technicianName ? ` · ${esc(t.technicianName)}` : ''}${t.source === 'whatsapp' ? ' · واتساب' : ''}${t.status === 'fixed' && t.closedAt ? ` · اتقفل ${esc(fmtTime(t.closedAt))}` : ''}</span>
+          <span class="fa-item-meta">${esc(t.problemLabel)} · ${esc(fmtTime(t.createdAt))}${t.technicianName ? ` · ${esc(t.technicianName)}` : ''}${t.source === 'whatsapp' ? ' · واتساب' : ''}${t.source === 'auto' ? ' · تلقائي' : ''}${t.status === 'fixed' && t.closedAt ? ` · اتقفل ${esc(fmtTime(t.closedAt))}` : ''}</span>
         </span>
         ${chip(t.status)}
       </button>`).join('')}</div>`;
@@ -773,7 +773,7 @@
         <dl class="fa-facts">
           <div><dt>الموبايل</dt><dd><a href="tel:+${esc(ticket.phone)}">+${esc(ticket.phone)}</a></dd></div>
           <div><dt>رقم الخط أو الاشتراك</dt><dd>${esc(ticket.line || '—')}</dd></div>
-          <div><dt>المصدر</dt><dd>${ticket.source === 'whatsapp' ? 'واتساب' : ticket.source === 'web' ? 'صفحة العميل' : 'يدوي'}</dd></div>
+          <div><dt>المصدر</dt><dd>${ticket.source === 'whatsapp' ? 'واتساب' : ticket.source === 'web' ? 'صفحة العميل' : ticket.source === 'auto' ? 'تلقائي من الراوتر' : 'يدوي'}</dd></div>
           <div><dt>الفني</dt><dd>${ticket.technician ? esc(ticket.technician.name) : 'لسه متعينش'}</dd></div>
         </dl>
         ${ticket.note ? `<p class="fa-quote">${esc(ticket.note)}</p>` : ''}
@@ -1643,6 +1643,8 @@
     $('s-welcome').value = data.settings.welcome_message || '';
     $('s-bc-template').value = data.settings.broadcast_template || '';
     $('s-bc-lang').value = data.settings.broadcast_lang || 'ar';
+    $('s-auto-fault').checked = data.settings.auto_fault_enabled !== false;
+    $('s-auto-minutes').value = data.settings.auto_fault_minutes || 10;
     $('s-close-notice').checked = data.settings.notify_whatsapp_on_close !== false;
     $('wa-state').textContent = data.whatsappConfigured
       ? 'الواتساب متظبط على السيرفر ✓' : 'الواتساب مش متظبط على السيرفر — ضيف المتغيرات في .env.';
@@ -1822,7 +1824,7 @@
     try {
       const data = await api('/api/admin/settings', {
         method: 'PATCH',
-        body: { business_name: $('s-biz').value.trim(), admin_phone: $('s-phone').value.trim(), auto_reply: $('s-reply').value.trim(), welcome_message: $('s-welcome').value.trim(), notify_whatsapp_on_close: $('s-close-notice').checked, broadcast_template: $('s-bc-template').value.trim(), broadcast_lang: $('s-bc-lang').value.trim() || 'ar' },
+        body: { business_name: $('s-biz').value.trim(), admin_phone: $('s-phone').value.trim(), auto_reply: $('s-reply').value.trim(), welcome_message: $('s-welcome').value.trim(), notify_whatsapp_on_close: $('s-close-notice').checked, broadcast_template: $('s-bc-template').value.trim(), broadcast_lang: $('s-bc-lang').value.trim() || 'ar', auto_fault_enabled: $('s-auto-fault').checked, auto_fault_minutes: Number($('s-auto-minutes').value) || 10 },
       });
       state.settings = { ...data.settings, __waConfigured: state.settings.__waConfigured };
       $('biz-name').textContent = data.settings.business_name || 'لوحة الإدارة';

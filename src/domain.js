@@ -35,6 +35,9 @@ const DEFAULT_SETTINGS = {
   // الرسالة الجماعية لكل المشتركين: قالب معتمد من ميتا (اسمه ولغته).
   broadcast_template: 'netone_mass_outage',
   broadcast_lang: 'ar',
+  // كشف تلقائي: بلاغ بيتفتح لوحده لما مشترك يبقى نازل أكتر من المدة دي.
+  auto_fault_enabled: true,
+  auto_fault_minutes: 10,
 };
 
 // يحوّل أي شكل رقم مصري لصيغة E.164 بدون + (201012345678)
@@ -372,7 +375,8 @@ async function createTicket(input) {
     // الرد التلقائي (من الإعدادات) بيبقى أول رسالة في المحادثة.
     // على واتساب الرسالة الفعلية اللي اتبعتت هي اللي بتتسجل (في whatsapp.js)، فمبنكررهاش هنا.
     const autoReply = String(settings.auto_reply || '').trim();
-    if (autoReply && !createdViaWhatsApp) {
+    // البلاغ التلقائي مالوش رسالة «استلمنا عطلك» — العميل مابلّغش أصلًا.
+    if (autoReply && !createdViaWhatsApp && source !== 'auto') {
       await client.query(
         `insert into ticket_messages (ticket_id, direction, channel, author_type, author_name, body)
          values ($1, 'out', $2, 'system', $3, $4)`,
@@ -941,13 +945,143 @@ async function linkToMassOutage(ticket) {
   return mass;
 }
 
+// ===== بلاغات تلقائية من قراءة الراوتر =====
+// المشترك اللي نازل أكتر من المدة المحددة في الإعدادات بيتفتحله بلاغ لوحده.
+// قواعد مهمة:
+// - بلاغ واحد لكل واقعة: مبنفتحش تاني طول ما فيه بلاغ مفتوح لنفس المشترك.
+// - المشترك اللي يرجع أونلاين بنكتبها على البلاغ — ومش بنقفله لوحدنا.
+// - المشترك اللي نازل من أكتر من AUTO_FAULT_RECENT_HOURS مبنلمسوش: ده مش عطل جديد،
+//   وأول تشغيل للخاصية ميفتحش بلاغات لكل خط قديم مقفول.
+// - لو نص مشتركين راوتر نزلوا مع بعض: عطل عام واحد بدل عشرات البلاغات.
+const AUTO_FAULT_RECENT_HOURS = 2;
+const AUTO_FAULT_PER_PASS = 5; // أقصى عدد بلاغات فردية في الدورة الواحدة
+const AUTO_FAULT_STORM_MIN = 5; // أقل عدد نازلين عشان يبقى عطل عام
+const AUTO_FAULT_STORM_SHARE = 0.3; // أو ٣٠٪ من مشتركين الراوتر
+
+async function autoFaultCheck(routerName) {
+  const settings = await getSettings();
+  if (settings.auto_fault_enabled === false) return { skipped: 'disabled' };
+  const router = String(routerName || '').trim();
+  if (!router) return { skipped: 'no_router' };
+  const minutes = Math.max(1, Math.min(240, Number(settings.auto_fault_minutes) || 10));
+
+  const subs = await db.many(
+    `select username, name, phone, online, last_seen from router_subscribers where router = $1`,
+    [router]
+  );
+  if (!subs.length) return { skipped: 'no_subscribers' };
+
+  const byUser = new Map(subs.map((s) => [s.username, s]));
+  const usernames = subs.map((s) => s.username);
+  const phones = [...new Set(subs.map((s) => normalizePhone(s.phone)).filter(Boolean))];
+
+  // كل البلاغات المفتوحة على مشتركين الراوتر ده (باليوزرنيم أو بالموبايل).
+  const openRows = await db.many(
+    `select id, number, phone, line_no, source from tickets
+      where status <> 'fixed'
+        and (line_no = any($1::text[]) or phone = any($2::text[]))`,
+    [usernames, phones]
+  );
+  const openByUser = new Set(openRows.filter((t) => t.line_no).map((t) => t.line_no));
+  const openByPhone = new Set(openRows.map((t) => t.phone).filter(Boolean));
+
+  // اللي رجعوا أونلاين: ملاحظة على البلاغ التلقائي المفتوح (مرة واحدة).
+  let backOnline = 0;
+  for (const t of openRows) {
+    if (t.source !== 'auto' || !t.line_no) continue;
+    const sub = byUser.get(t.line_no);
+    if (!sub || !sub.online) continue;
+    const already = await db.one(
+      `select id from ticket_events
+        where ticket_id = $1 and type = 'note' and body like 'رجع أونلاين%' limit 1`,
+      [t.id]
+    );
+    if (already) continue;
+    await addEvent(t.id, {
+      type: 'note',
+      body: `رجع أونلاين — المشترك ${t.line_no} بقى متصل تاني. البلاغ سايبه مفتوح لحد ما تقرر تقفله.`,
+      actorType: 'system',
+      visible: false,
+    });
+    backOnline += 1;
+  }
+
+  const nowMs = Date.now();
+  const thresholdMs = minutes * 60 * 1000;
+  const recentMs = AUTO_FAULT_RECENT_HOURS * 60 * 60 * 1000;
+  const eligible = subs.filter((s) => {
+    if (s.online) return false;
+    if (!s.last_seen) return false; // عمرنا ماشفناه أونلاين — مش عارفين نازل من إمتى
+    const seen = new Date(s.last_seen).getTime();
+    if (!seen) return false;
+    const offlineFor = nowMs - seen;
+    if (offlineFor < thresholdMs) return false;
+    if (offlineFor > recentMs) return false;
+    if (openByUser.has(s.username)) return false;
+    const phone = normalizePhone(s.phone);
+    if (phone && openByPhone.has(phone)) return false;
+    return true;
+  });
+
+  const result = { router, subscribers: subs.length, eligible: eligible.length, opened: 0, backOnline, massOpened: false };
+  if (!eligible.length) return result;
+
+  // فيه عطل عام مفتوح على الراوتر؟ البلاغات الفردية بتبقى ضوضاء — العطل العام بيغطيهم.
+  const openMass = await db.one(
+    `select id, number from tickets
+      where problem = 'mass' and status <> 'fixed' and lower(trim(area)) = lower($1)
+      limit 1`,
+    [router]
+  );
+  if (openMass) {
+    result.coveredByMass = openMass.number;
+    return result;
+  }
+
+  const share = eligible.length / subs.length;
+  if (eligible.length >= AUTO_FAULT_STORM_MIN && share >= AUTO_FAULT_STORM_SHARE) {
+    const ticket = await createTicket({
+      name: `عطل عام — ${router}`,
+      phone: '000000000000',
+      line: null,
+      problem: 'mass',
+      note: `${eligible.length} من ${subs.length} مشترك على الراوتر «${router}» نزلوا في نفس الوقت — عطل عام اتفتح تلقائي من قراءة الراوتر.`,
+      source: 'admin',
+      actorType: 'system',
+      actorName: null,
+      area: router,
+    });
+    result.massOpened = true;
+    result.massNumber = ticket.number;
+    return result;
+  }
+
+  for (const sub of eligible.slice(0, AUTO_FAULT_PER_PASS)) {
+    const phone = normalizePhone(sub.phone);
+    const ticket = await createTicket({
+      name: sub.name || sub.username,
+      phone: phone && isValidEgyptPhone(phone) ? phone : '',
+      line: sub.username,
+      problem: 'outage',
+      note: `اتفتح تلقائي: المشترك ${sub.username} على الراوتر «${router}» نازل من حوالي ${minutes} دقيقة.`,
+      source: 'auto',
+      actorType: 'system',
+      actorName: null,
+      area: router,
+    });
+    result.opened += 1;
+    result.lastNumber = ticket.number;
+  }
+  return result;
+}
+
 module.exports = {
   PROBLEM_LABEL, STATUS_LABEL, STATUS_ORDER, DEFAULT_SETTINGS, ALL_AREAS,
   normalizePhone, isValidEgyptPhone, formatTime,
   getSettings, saveSettings, getLogo, saveLogo, ensureCustomer,
   listAdmins, addAdmin, updateAdmin, removeAdmin,
   ACTIVITY_LABEL, logActivity, logOpened, listActivity, serializeActivity,
-  createTicket, findOpenMassOutage, linkToMassOutage, listAreaOptions, ticketZones, addEvent, addAttachment, addNotification,
+  createTicket, findOpenMassOutage, linkToMassOutage, listAreaOptions, ticketZones, autoFaultCheck, addEvent, addAttachment, addNotification,
   getTicketByNumber, getTicketById, ticketWithDetails, findOpenTicketByPhone, buildHistory,
   addMessage, listMessages, markMessagesRead, serializeMessage, listActivityAll, listActivityForTicket,
   serializeTicket, serializePublicTicket, changeStatus, assignTicket, listTickets,

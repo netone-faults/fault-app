@@ -321,6 +321,14 @@
             <input class="fa-input is-ltr" id="s-bc-lang" placeholder="ar" autocomplete="off">
           </div>
           <div class="fa-field">
+            <label class="fa-check"><input type="checkbox" id="s-auto-fault"> افتح بلاغ تلقائي لما مشترك يبقى نازل</label>
+            <div class="fa-row">
+              <input class="fa-input is-ltr" id="s-auto-minutes" type="number" min="1" max="240" inputmode="numeric" placeholder="10">
+              <span class="fa-hint">دقيقة على الأقل</span>
+            </div>
+            <p class="fa-hint">لو مشترك على راوتر نازل أكتر من المدة دي، بلاغ بيتفتح لوحده باسمه وبمنطقة الراوتر. لو رجع أونلاين بتتكتب ملاحظة على البلاغ — ومش بيتقفل لوحده. ولو نص مشتركين الراوتر نزلوا مع بعض، بيتفتح عطل عام واحد بدل بلاغات كتير. مفيش أي رسالة بتوصل للعميل من البلاغات دي.</p>
+          </div>
+          <div class="fa-field">
             <label class="fa-check"><input type="checkbox" id="s-close-notice"> ابعت رسالة واتساب للعميل لما البلاغ يتقفل</label>
             <p class="fa-hint">رسالة قصيرة مرة واحدة لكل بلاغ: رقم البلاغ، إن العطل اتصلّح، واسم الفني لو هو اللي قفله، وسطر يقوله يرد لو المشكلة رجعت.</p>
           </div>

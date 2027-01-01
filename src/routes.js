@@ -507,9 +507,17 @@ router.post('/public/router/sync', wrap(async (req, res) => {
      on conflict (key) do update set value = excluded.value, updated_at = now()`,
     [JSON.stringify({ routers: prev, at })]
   );
-  res.json({ ok: true, count: clean.length, online: onlineCount });
-}));
 
+  // كشف تلقائي: مشتركين نازلين من مدة، أو عطل عام على الراوتر كله.
+  // مش بنكسّر المزامنة لو حصل خطأ — الجسر لازم يكمل شغله.
+  let auto = null;
+  try {
+    auto = await domain.autoFaultCheck(routerName);
+  } catch (err) {
+    console.error('[auto] fault check failed', err.message);
+  }
+  res.json({ ok: true, count: clean.length, online: onlineCount, auto });
+}));
 router.use('/admin', auth.requireRole('admin'));
 
 // العميل بيسأل عن أي رد جديد (من غير ما يرجّع الخيط كله كل مرة).
@@ -1720,6 +1728,12 @@ router.patch('/admin/settings', wrap(async (req, res) => {
   if (typeof body.welcome_message === 'string') patch.welcome_message = body.welcome_message.trim().slice(0, 900);
   if (typeof body.broadcast_template === 'string') patch.broadcast_template = body.broadcast_template.trim().slice(0, 80);
   if (typeof body.broadcast_lang === 'string') patch.broadcast_lang = (body.broadcast_lang.trim().slice(0, 10) || 'ar');
+  if (typeof body.auto_fault_enabled === 'boolean') patch.auto_fault_enabled = body.auto_fault_enabled;
+  if (body.auto_fault_minutes != null) {
+    const mins = Number(body.auto_fault_minutes);
+    if (!Number.isFinite(mins)) return bad(res, 'bad_minutes');
+    patch.auto_fault_minutes = Math.max(1, Math.min(240, Math.round(mins)));
+  }
   // الشعار بيتحفظ في صف مستقل (مش جوه إعدادات التطبيق) عشان ميتقراش مع كل طلب.
   let logoChanged = false;
   let logo = null;
