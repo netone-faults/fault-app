@@ -36,7 +36,7 @@ const DEFAULT_SETTINGS = {
   broadcast_template: 'netone_mass_outage',
   broadcast_lang: 'ar',
   // كشف تلقائي: بلاغ بيتفتح لوحده لما مشترك يبقى نازل أكتر من المدة دي.
-  auto_fault_enabled: true,
+  auto_fault_enabled: false,
   auto_fault_minutes: 10,
 };
 
