@@ -35,7 +35,11 @@ function startBridge() {
   if (child) return;
   const cfg = readConfig();
   if (!cfg) { log('مفيش إعدادات لسه — املأ الراوترات ودوس حفظ.'); return; }
-  child = spawn(process.execPath, [BRIDGE_PATH], { cwd: __dirname, stdio: ['ignore', 'pipe', 'pipe'] });
+  child = spawn(process.execPath, [BRIDGE_PATH], {
+    cwd: __dirname,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, BRIDGE_CHILD: '1' },
+  });
   startedAt = new Date().toISOString();
   const onData = (buf) => buf.toString('utf8').split(/\r?\n/).forEach((l) => { if (l.trim()) log(l); });
   child.stdout.on('data', onData);
@@ -47,9 +51,16 @@ function startBridge() {
 }
 
 function stopBridge() {
-  if (!child) return;
-  try { child.kill(); } catch (e) {}
+  if (!child) return Promise.resolve();
+  const dying = child;
   child = null;
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(); } };
+    dying.once('exit', finish);
+    try { dying.kill(); } catch (e) { finish(); }
+    setTimeout(() => { try { dying.kill('SIGKILL'); } catch (e) {} finish(); }, 2500);
+  });
 }
 
 async function checkApp(appUrl) {
@@ -130,16 +141,14 @@ const server = http.createServer((req, res) => {
         return;
       }
       log('اتحفظ ' + cfg.routers.length + ' راوتر — بنعيد التشغيل.');
-      stopBridge();
-      setTimeout(startBridge, 300);
       sendJson(res, 200, { ok: true, count: cfg.routers.length });
+      stopBridge().then(() => setTimeout(startBridge, 200));
     });
     return;
   }
   if (req.method === 'POST' && req.url === '/api/restart') {
-    stopBridge();
-    setTimeout(startBridge, 300);
     sendJson(res, 200, { ok: true });
+    stopBridge().then(() => setTimeout(startBridge, 200));
     return;
   }
   if (req.method === 'POST' && req.url === '/api/stop') {

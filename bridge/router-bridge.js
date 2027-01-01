@@ -292,7 +292,8 @@ async function cycle(cfg) {
 }
 
 async function main() {
-  await singleInstance();
+  // لو شغّله المدير (setup.js) يبقى هو اللي بيضمن نسخة واحدة، فالحارس بيتخطى.
+  if (!process.env.BRIDGE_CHILD) await singleInstance();
   const cfg = loadConfig();
   if (!cfg.token) { console.error('ناقص في config.json: token'); process.exit(1); }
   if (!cfg.routerList.length) { console.error('ناقص في config.json: routers'); process.exit(1); }
