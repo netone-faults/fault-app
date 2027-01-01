@@ -1165,6 +1165,12 @@ router.post('/admin/tickets/:id/area', wrap(async (req, res) => {
   res.json({ ticket: domain.serializeTicket(data.ticket, data.events, data.technician, data.messages), linkedTo: linked ? linked.number : null });
 }));
 
+// أسماء المناطق لقايمة «عطل عام»: راوترات جسر المايكروتك اللي اتضافت + المناطق المستخدمة قبل كده.
+router.get('/admin/areas', wrap(async (req, res) => {
+  const areas = await domain.listAreaOptions();
+  res.json({ areas });
+}));
+
 // عطل عام في منطقة: بلاغ واحد بيتفتح، وأي بلاغ تاني من نفس المنطقة بيتلزق بيه.
 router.post('/admin/mass-outage', wrap(async (req, res) => {
   const user = await auth.currentUser(req);
@@ -1177,7 +1183,9 @@ router.post('/admin/mass-outage', wrap(async (req, res) => {
     line: null,
     problem: 'mass',
     note: note || `عطل عام في منطقة ${area}`,
-    source: 'manual',
+    // 'admin' مش 'manual': قاعدة البيانات بتقبل web/whatsapp/admin بس،
+    // و'manual' كانت بتخلّي فتح العطل العام يفشل بخطأ 500.
+    source: 'admin',
     actorType: 'admin',
     actorName: user.name,
     area,

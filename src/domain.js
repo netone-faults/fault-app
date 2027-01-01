@@ -327,13 +327,24 @@ async function createTicket(input) {
     const intl = normalizePhone(phone);
     let custId = customerId;
     if (!custId) custId = await ensureCustomer(client, intl, name);
-    // المنطقة: اللي جاية مع البلاغ، وإلا المحفوظة للعميل من بلاغ قديم.
+    // المنطقة: اللي جاية مع البلاغ، وإلا المحفوظة للعميل من بلاغ قديم،
+    // وإلا اسم الراوتر اللي الرقم ده مسجّل عليه في جسر المايكروتك —
+    // كده عطل عام على راوتر بيلقط مشتركينه من غير ما حد يكتب حاجة.
     let zone = area ? String(area).trim().slice(0, 60) : null;
     if (!zone) {
       const known = await client.query('select area from customers where id = $1', [custId]);
       zone = (known.rows[0] && known.rows[0].area) || null;
-    } else {
-      await client.query('update customers set area = $2 where id = $1', [custId, zone]);
+    }
+    if (!zone) {
+      const viaRouter = await routerNamesForPhone(intl, (sql, params) => client.query(sql, params))
+        .catch(() => []);
+      if (viaRouter.length) zone = String(viaRouter[0]).slice(0, 60);
+    }
+    if (zone) {
+      await client.query(
+        `update customers set area = $2 where id = $1 and coalesce(area, '') <> $2`,
+        [custId, zone]
+      ).catch(() => {});
     }
     const inserted = await client.query(
       `insert into tickets (customer_id, name, phone, line_no, problem, note, status, source, area)
@@ -817,21 +828,92 @@ async function listTickets({ status = null, technicianId = null, limit = 100, q 
   }));
 }
 
-// لو فيه عطل عام مفتوح في نفس المنطقة، البلاغ الجديد بيتلزق بيه.
-async function findOpenMassOutage(area) {
-  const zone = String(area || '').trim();
-  if (!zone) return null;
+// أسماء المناطق اللي بتظهر في القوايم: أسماء الراوترات اللي الجسر بيبعتها
+// (زي mime-59) + أي منطقة اتكتبت قبل كده في بلاغ أو في بيانات عميل.
+async function listAreaOptions() {
+  const rows = await db.many(
+    `select min(trim(name)) as name,
+            bool_or(kind = 'router') as is_router,
+            max(subs) as subscribers
+       from (
+         select router as name, 'router' as kind, count(*)::int as subs
+           from router_subscribers
+          where coalesce(trim(router), '') <> ''
+          group by router
+         union all
+         select area as name, 'area' as kind, 0 as subs from tickets where coalesce(trim(area), '') <> ''
+         union all
+         select area as name, 'area' as kind, 0 as subs from customers where coalesce(trim(area), '') <> ''
+       ) s
+      group by lower(trim(name))
+      order by 1`
+  );
+  return rows.map((r) => ({
+    name: r.name,
+    router: !!r.is_router,
+    subscribers: Number(r.subscribers) || 0,
+  }));
+}
+
+// نفس رقم الموبايل بأشكاله: دولي 20…، محلي 0…، وصيغة 00…
+function phoneVariants(input) {
+  const intl = normalizePhone(input);
+  if (!/^20[0-9]{10}$/.test(intl)) return [];
+  return [intl, `0${intl.slice(2)}`, `00${intl}`, intl.slice(2)];
+}
+
+// الراوترات اللي المشترك ده مسجّل عليها — الرقم بييجي من تعليق الاشتراك في المايكروتك.
+async function routerNamesForPhone(phone, run) {
+  const variants = phoneVariants(phone);
+  if (!variants.length) return [];
+  const sql = `select distinct router from router_subscribers
+                where coalesce(trim(router), '') <> ''
+                  and regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') = any($1::text[])`;
+  const rows = run ? (await run(sql, [variants])).rows : await db.many(sql, [variants]);
+  return rows.map((r) => r.router);
+}
+
+// أو باسم الاشتراك نفسه لو العميل كتبه في خانة الخط.
+async function routerNamesForUsername(username) {
+  const u = String(username || '').trim();
+  if (!u) return [];
+  const rows = await db.many(
+    `select distinct router from router_subscribers
+      where coalesce(trim(router), '') <> '' and lower(username) = lower($1)`,
+    [u]
+  );
+  return rows.map((r) => r.router);
+}
+
+// كل الأسماء اللي البلاغ ده بيتنسب ليها: منطقته المكتوبة، وراوترات رقمه،
+// وراوتر اسم اشتراكه — عشان عطل عام على راوتر يلقط مشتركينه لوحده.
+async function ticketZones(ticket) {
+  if (!ticket) return [];
+  const zones = new Set();
+  const push = (v) => { const z = String(v || '').trim(); if (z) zones.add(z); };
+  push(ticket.area);
+  for (const r of await routerNamesForPhone(ticket.phone).catch(() => [])) push(r);
+  for (const r of await routerNamesForUsername(ticket.line_no || ticket.line).catch(() => [])) push(r);
+  return [...zones];
+}
+
+// لو فيه عطل عام مفتوح في أي اسم من أسماء المنطقة دي، البلاغ الجديد بيتلزق بيه.
+async function findOpenMassOutage(areas) {
+  const zones = (Array.isArray(areas) ? areas : [areas])
+    .map((a) => String(a || '').trim().toLowerCase())
+    .filter(Boolean);
+  if (!zones.length) return null;
   return db.one(
     `select * from tickets
-      where problem = 'mass' and status <> 'fixed' and lower(area) = lower($1)
+      where problem = 'mass' and status <> 'fixed' and lower(trim(area)) = any($1::text[])
       order by created_at desc limit 1`,
-    [zone]
+    [zones]
   );
 }
 
 async function linkToMassOutage(ticket) {
   if (!ticket || ticket.problem === 'mass') return null;
-  const mass = await findOpenMassOutage(ticket.area);
+  const mass = await findOpenMassOutage(await ticketZones(ticket));
   if (!mass) return null;
   await db.q('update tickets set mass_id = $2, updated_at = now() where id = $1', [ticket.id, mass.id]);
   await db.q(
@@ -848,7 +930,7 @@ module.exports = {
   getSettings, saveSettings, getLogo, saveLogo, ensureCustomer,
   listAdmins, addAdmin, updateAdmin, removeAdmin,
   ACTIVITY_LABEL, logActivity, logOpened, listActivity, serializeActivity,
-  createTicket, findOpenMassOutage, linkToMassOutage, addEvent, addAttachment, addNotification,
+  createTicket, findOpenMassOutage, linkToMassOutage, listAreaOptions, ticketZones, addEvent, addAttachment, addNotification,
   getTicketByNumber, getTicketById, ticketWithDetails, findOpenTicketByPhone, buildHistory,
   addMessage, listMessages, markMessagesRead, serializeMessage, listActivityAll, listActivityForTicket,
   serializeTicket, serializePublicTicket, changeStatus, assignTicket, listTickets,

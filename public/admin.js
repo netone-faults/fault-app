@@ -12,9 +12,12 @@
   const state = {
     user: null, tickets: [], stats: null, filter: 'new', q: '', technicians: [],
     admins: [], activity: [], settings: null, detail: null, inbox: [], thread: null,
-    seen: new Set(), seeded: false, ring: localStorage.getItem('fa-ring') !== 'off',
+    areas: [], seen: new Set(), seeded: false, ring: localStorage.getItem('fa-ring') !== 'off',
     alertTicket: null, timer: null, live: null,
   };
+
+  // قيمة اختيار «منطقة تانية» في قوايم المنطقة.
+  const NEW_AREA = '__new';
 
   // ---------------- الدخول ----------------
   // الإشعارات اللي بترن جوه التطبيق وهو مفتوح.
@@ -69,6 +72,50 @@
     location.reload();
   });
 
+  // ---------------- المناطق ----------------
+  // قايمة المناطق بتيجي من السيرفر: راوترات الجسر + المناطق القديمة.
+  async function loadAreas() {
+    try {
+      const data = await api('/api/admin/areas');
+      state.areas = Array.isArray(data.areas) ? data.areas : [];
+    } catch (e) { /* القايمة بتفضل زي ما هي */ }
+    renderMassAreas();
+  }
+
+  function areaNames() {
+    return (state.areas || []).map((a) => a.name).filter(Boolean);
+  }
+
+  function renderMassAreas(keep) {
+    const sel = $('mass-area-pick');
+    if (!sel) return;
+    const cur = String(keep != null ? keep : (sel.value || '')).trim();
+    const opts = (state.areas || []).map((a) => {
+      const extra = a.router && a.subscribers ? ` — ${a.subscribers} مشترك` : '';
+      return `<option value="${esc(a.name)}">${esc(a.name + extra)}</option>`;
+    }).join('');
+    sel.innerHTML = `<option value="">اختار المنطقة…</option>${opts}`
+      + `<option value="${NEW_AREA}">منطقة تانية (اكتب اسمها)</option>`;
+    if (cur) sel.value = cur;
+  }
+
+  // قيمة خانة المنطقة في تفاصيل البلاغ (قايمة + «منطقة تانية»).
+  function areaOptionsHtml(selected) {
+    const cur = String(selected || '').trim();
+    const names = areaNames();
+    if (cur && !names.some((n) => n.toLowerCase() === cur.toLowerCase())) names.unshift(cur);
+    const opts = names.map((n) => `<option value="${esc(n)}"${n.toLowerCase() === cur.toLowerCase() ? ' selected' : ''}>${esc(n)}</option>`).join('');
+    const none = cur ? '' : ' selected';
+    return `<option value=""${none}>اختار المنطقة…</option>${opts}`
+      + `<option value="${NEW_AREA}">منطقة تانية (اكتب اسمها)</option>`;
+  }
+
+  function pickedArea(pickId, newId) {
+    const pick = ($(pickId) && $(pickId).value) || '';
+    if (pick === NEW_AREA) return (($(newId) && $(newId).value) || '').trim();
+    return String(pick).trim();
+  }
+
   async function enterApp() {
     $('login-view').hidden = true;
     $('app-view').hidden = false;
@@ -100,7 +147,7 @@
         loadInbox(true);
       }
     });
-    await Promise.all([loadSettings(), loadTickets(), loadTeam(), loadInbox(true)]);
+    await Promise.all([loadSettings(), loadAreas(), loadTickets(), loadTeam(), loadInbox(true)]);
     loadCalls();
     refreshPresence().catch(() => {});
     startPolling();
@@ -326,7 +373,10 @@
   if (massOpenBtn) {
     massOpenBtn.addEventListener('click', () => {
       $('mass-form').hidden = !$('mass-form').hidden;
-      if (!$('mass-form').hidden) $('mass-area').focus();
+      if (!$('mass-form').hidden) {
+        loadAreas().catch(() => {});
+        $('mass-area-pick').focus();
+      }
     });
   }
   const massCancelBtn = $('mass-cancel');
@@ -334,8 +384,8 @@
   const massCreateBtn = $('mass-create');
   if (massCreateBtn) {
     massCreateBtn.addEventListener('click', async () => {
-      const area = $('mass-area').value.trim();
-      if (!area) { toast('اكتب اسم المنطقة الأول.'); return; }
+      const area = pickedArea('mass-area-pick', 'mass-area-new');
+      if (!area) { toast('اختار المنطقة الأول.'); return; }
       massCreateBtn.disabled = true;
       try {
         const data = await api('/api/admin/mass-outage', {
@@ -343,13 +393,36 @@
         });
         toast(`اتفتح عطل عام رقم ${data.ticket.number} في ${area}`);
         $('mass-form').hidden = true;
-        $('mass-area').value = '';
+        $('mass-area-new').value = '';
+        $('mass-area-new-wrap').hidden = true;
         $('mass-note').value = '';
+        renderMassAreas('');
+        await loadAreas();
         await loadTickets(true);
         openTicket(data.ticket.id);
       } catch (e) { toast('ماحصلش. جرب تاني.'); } finally { massCreateBtn.disabled = false; }
     });
   }
+
+  // لما يختار «منطقة تانية» في أي قايمة منطقة، بنوريه خانة الكتابة.
+  document.addEventListener('change', (ev) => {
+    const id = ev.target && ev.target.id;
+    if (id === 'mass-area-pick') {
+      const wrap = $('mass-area-new-wrap');
+      if (wrap) {
+        wrap.hidden = ev.target.value !== NEW_AREA;
+        if (!wrap.hidden) $('mass-area-new').focus();
+      }
+      return;
+    }
+    if (id === 'd-area') {
+      const wrap = $('d-area-new-wrap');
+      if (wrap) {
+        wrap.hidden = ev.target.value !== NEW_AREA;
+        if (!wrap.hidden) $('d-area-new').focus();
+      }
+    }
+  });
 
   document.addEventListener('click', async (ev) => {
     const as = ev.target.closest && ev.target.closest('#d-area-save');
@@ -357,12 +430,13 @@
       as.disabled = true;
       try {
         const data = await api(`/api/admin/tickets/${state.detail.id}/area`, {
-          method: 'POST', body: { area: $('d-area').value.trim() },
+          method: 'POST', body: { area: pickedArea('d-area', 'd-area-new') },
         });
         state.detail = Object.assign({}, state.detail, data.ticket);
         renderDetail(data.ticket);
         toast(data.linkedTo ? `اتربط بالعطل العام رقم ${data.linkedTo}` : 'المنطقة اتحفظت ✅');
         loadTickets(true).catch(() => {});
+        loadAreas().catch(() => {});
       } catch (e) { toast('الحفظ ماجاش. جرب تاني.'); as.disabled = false; }
       return;
     }
@@ -720,8 +794,11 @@
 
         <p class="fa-label">المنطقة / البرج</p>
         <div class="fa-row">
-          <input class="fa-input" id="d-area" value="${esc(ticket.area || '')}" placeholder="اسم المنطقة">
+          <select class="fa-select" id="d-area">${areaOptionsHtml(ticket.area)}</select>
           <button type="button" class="fa-btn fa-btn-sm" id="d-area-save">حفظ</button>
+        </div>
+        <div class="fa-field" id="d-area-new-wrap" hidden>
+          <input class="fa-input" id="d-area-new" placeholder="اسم المنطقة أو البرج" autocomplete="off">
         </div>
         <p class="fa-hint">${ticket.massId ? 'البلاغ ده متربط بعطل عام مفتوح.' : 'لما تحدد المنطقة، أي عطل عام في نفس المنطقة هيتلزق بيه أوتوماتيك.'}</p>
 

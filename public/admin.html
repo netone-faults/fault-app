@@ -119,7 +119,13 @@
         </div>
         <div class="fa-card" id="mass-form" hidden>
           <p class="fa-label">عطل عام في منطقة</p>
-          <input class="fa-input" id="mass-area" placeholder="اسم المنطقة أو البرج" autocomplete="off">
+          <select class="fa-select" id="mass-area-pick">
+            <option value="">بتحميل المناطق…</option>
+          </select>
+          <div class="fa-field" id="mass-area-new-wrap" hidden>
+            <label class="fa-label" for="mass-area-new">اسم المنطقة الجديد</label>
+            <input class="fa-input" id="mass-area-new" placeholder="اسم المنطقة أو البرج" autocomplete="off">
+          </div>
           <div class="fa-field">
             <label class="fa-label" for="mass-note">ملاحظة (اختياري)</label>
             <textarea class="fa-input" id="mass-note" rows="2" placeholder="مثال: كابل مقطوع، الفني في الطريق"></textarea>
@@ -128,7 +134,7 @@
             <button class="fa-btn fa-btn-sm" data-variant="primary" id="mass-create">افتح البلاغ العام</button>
             <button class="fa-btn fa-btn-sm" data-variant="ghost" id="mass-cancel">إلغاء</button>
           </div>
-          <p class="fa-hint">أي عميل من نفس المنطقة يبعت بلاغ، هيتلزق بالبلاغ ده وهياخد رسالة إن فيه عطل عام.</p>
+          <p class="fa-hint">المناطق اللي تحت هي راوتراتك المضافة والمناطق القديمة. أي مشترك مسجّل على الراوتر ده، بلاغه هيتلزق بالبلاغ العام ده وهياخد رسالة إن فيه عطل في منطقته.</p>
         </div>
         <div class="fa-filters" id="filters"></div>
         <div class="fa-search">
