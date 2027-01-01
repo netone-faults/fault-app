@@ -18,6 +18,8 @@
 
   // قيمة اختيار «منطقة تانية» في قوايم المنطقة.
   const NEW_AREA = '__new';
+  // اختيار العطل العام الشامل: بيغطي كل المناطق.
+  const ALL_AREAS = 'كل المناطق';
 
   // ---------------- الدخول ----------------
   // الإشعارات اللي بترن جوه التطبيق وهو مفتوح.
@@ -94,7 +96,9 @@
       const extra = a.router && a.subscribers ? ` — ${a.subscribers} مشترك` : '';
       return `<option value="${esc(a.name)}">${esc(a.name + extra)}</option>`;
     }).join('');
-    sel.innerHTML = `<option value="">اختار المنطقة…</option>${opts}`
+    sel.innerHTML = `<option value="">اختار المنطقة…</option>`
+      + `<option value="${ALL_AREAS}">${ALL_AREAS} — عطل شامل لكل المشتركين</option>`
+      + opts
       + `<option value="${NEW_AREA}">منطقة تانية (اكتب اسمها)</option>`;
     if (cur) sel.value = cur;
   }

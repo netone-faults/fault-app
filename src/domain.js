@@ -848,11 +848,13 @@ async function listAreaOptions() {
       group by lower(trim(name))
       order by 1`
   );
-  return rows.map((r) => ({
-    name: r.name,
-    router: !!r.is_router,
-    subscribers: Number(r.subscribers) || 0,
-  }));
+  return rows
+    .filter((r) => String(r.name || '').trim() !== ALL_AREAS)
+    .map((r) => ({
+      name: r.name,
+      router: !!r.is_router,
+      subscribers: Number(r.subscribers) || 0,
+    }));
 }
 
 // نفس رقم الموبايل بأشكاله: دولي 20…، محلي 0…، وصيغة 00…
@@ -897,17 +899,29 @@ async function ticketZones(ticket) {
   return [...zones];
 }
 
+// عطل عام شامل: بيغطي كل المناطق، وأي بلاغ من أي راوتر بيتلزق بيه.
+const ALL_AREAS = 'كل المناطق';
+
 // لو فيه عطل عام مفتوح في أي اسم من أسماء المنطقة دي، البلاغ الجديد بيتلزق بيه.
+// عطل عام في منطقة معينة بيكسب دايمًا، وعطل «كل المناطق» بيبقى الاحتياطي.
 async function findOpenMassOutage(areas) {
   const zones = (Array.isArray(areas) ? areas : [areas])
     .map((a) => String(a || '').trim().toLowerCase())
     .filter(Boolean);
-  if (!zones.length) return null;
+  if (zones.length) {
+    const specific = await db.one(
+      `select * from tickets
+        where problem = 'mass' and status <> 'fixed' and lower(trim(area)) = any($1::text[])
+        order by created_at desc limit 1`,
+      [zones]
+    );
+    if (specific) return specific;
+  }
   return db.one(
     `select * from tickets
-      where problem = 'mass' and status <> 'fixed' and lower(trim(area)) = any($1::text[])
+      where problem = 'mass' and status <> 'fixed' and lower(trim(area)) = lower($1)
       order by created_at desc limit 1`,
-    [zones]
+    [ALL_AREAS]
   );
 }
 
@@ -925,7 +939,7 @@ async function linkToMassOutage(ticket) {
 }
 
 module.exports = {
-  PROBLEM_LABEL, STATUS_LABEL, STATUS_ORDER, DEFAULT_SETTINGS,
+  PROBLEM_LABEL, STATUS_LABEL, STATUS_ORDER, DEFAULT_SETTINGS, ALL_AREAS,
   normalizePhone, isValidEgyptPhone, formatTime,
   getSettings, saveSettings, getLogo, saveLogo, ensureCustomer,
   listAdmins, addAdmin, updateAdmin, removeAdmin,

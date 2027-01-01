@@ -1182,7 +1182,7 @@ router.post('/admin/mass-outage', wrap(async (req, res) => {
     phone: '000000000000',
     line: null,
     problem: 'mass',
-    note: note || `عطل عام في منطقة ${area}`,
+    note: note || (area === domain.ALL_AREAS ? 'عطل عام شامل — كل المناطق' : `عطل عام في منطقة ${area}`),
     // 'admin' مش 'manual': قاعدة البيانات بتقبل web/whatsapp/admin بس،
     // و'manual' كانت بتخلّي فتح العطل العام يفشل بخطأ 500.
     source: 'admin',
