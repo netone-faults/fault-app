@@ -3,11 +3,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 where node >nul 2>nul
 if errorlevel 1 goto nonode
-if exist config.json goto run
 node setup.js
-goto end
-:run
-node router-bridge.js
 goto end
 :nonode
 echo.

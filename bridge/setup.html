@@ -3,63 +3,79 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>إعداد جسر المايكروتك</title>
+<title>لوحة جسر المايكروتك</title>
 <style>
-  :root { --ink:#0c2723; --ink2:#4c625d; --line:#dbe6e1; --brand:#0f3d34; --bg:#eef4f1; }
+  :root { --ink:#0c2723; --ink2:#4c625d; --line:#dbe6e1; --brand:#0f3d34; --bg:#eef4f1; --ok:#14612f; --bad:#8f2318; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--ink); font-family:"Segoe UI", Tahoma, Arial, sans-serif; }
-  .wrap { max-width: 760px; margin: 0 auto; padding: 24px 16px 80px; }
-  h1 { font-size: 22px; margin: 0 0 6px; color: var(--brand); }
-  p.hint { color: var(--ink2); font-size: 14px; margin: 0 0 18px; line-height: 1.7; }
-  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:16px; }
-  label { display:block; font-size:13px; color:var(--ink2); margin:10px 0 4px; }
-  input { width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:10px; font-size:15px; font-family:inherit; }
+  .wrap { max-width: 820px; margin: 0 auto; padding: 20px 16px 60px; }
+  h1 { font-size: 21px; margin: 0 0 14px; color: var(--brand); }
+  h2 { font-size: 15px; margin: 0 0 10px; color: var(--brand); }
+  p.hint { color: var(--ink2); font-size: 13px; margin: 0 0 12px; line-height: 1.7; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:14px; }
+  .status { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .dot { width:12px; height:12px; border-radius:50%; background:#b3c4bf; }
+  .dot.on { background:#1f8a4c; }
+  .dot.off { background:#c0392b; }
+  .state { font-weight:700; font-size:16px; }
+  .pill { font-size:12px; color:var(--ink2); background:#eef4f1; border:1px solid var(--line); border-radius:20px; padding:4px 10px; }
+  label { display:block; font-size:12px; color:var(--ink2); margin:10px 0 4px; }
+  input { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font-size:15px; font-family:inherit; }
   input.ltr { direction:ltr; text-align:left; }
-  .row { display:grid; grid-template-columns: 1.1fr 1.3fr 0.9fr 1fr 44px; gap:8px; align-items:end; margin-bottom:8px; }
-  .row .cell { min-width:0; }
-  .row .cell label { margin-top:0; }
-  button { font-family:inherit; font-size:15px; border-radius:10px; border:1px solid var(--line); background:#fff; padding:11px 16px; cursor:pointer; }
-  button.primary { background:var(--brand); color:#fff; border-color:var(--brand); font-weight:600; }
-  button.del { padding:11px 0; color:#8f2318; }
-  .actions { display:flex; gap:10px; align-items:center; margin-top:16px; }
-  .ok { background:#ddf3e3; color:#14612f; border-color:#b6e2c4; padding:14px; border-radius:12px; font-size:15px; line-height:1.7; }
-  .err { background:#fbe6e4; color:#8f2318; padding:14px; border-radius:12px; font-size:15px; }
-  .head { display:grid; grid-template-columns: 1.1fr 1.3fr 0.9fr 1fr 44px; gap:8px; font-size:12px; color:var(--ink2); margin-bottom:6px; }
+  .row { display:grid; grid-template-columns: 1.1fr 1.3fr 0.9fr 1fr 40px; gap:8px; align-items:end; margin-bottom:8px; }
+  .head { display:grid; grid-template-columns: 1.1fr 1.3fr 0.9fr 1fr 40px; gap:8px; font-size:12px; color:var(--ink2); margin-bottom:6px; }
   .row .cell label { display:none; }
-  @media (max-width: 620px) {
-    .row { grid-template-columns: 1fr 1fr; }
-    .head { display:none; }
-    .row .cell label { display:block; }
-  }
+  button { font-family:inherit; font-size:14px; border-radius:10px; border:1px solid var(--line); background:#fff; padding:10px 14px; cursor:pointer; }
+  button.primary { background:var(--brand); color:#fff; border-color:var(--brand); font-weight:600; }
+  button.del { padding:10px 0; color:var(--bad); }
+  .actions { display:flex; gap:8px; align-items:center; margin-top:12px; flex-wrap:wrap; }
+  .ok { background:#ddf3e3; color:var(--ok); padding:10px 12px; border-radius:10px; font-size:14px; }
+  .err { background:#fbe6e4; color:var(--bad); padding:10px 12px; border-radius:10px; font-size:14px; }
+  pre.log { margin:0; padding:12px; background:#0c1113; color:#cfe3da; border-radius:10px; font-size:12px; line-height:1.6; max-height:240px; overflow:auto; direction:ltr; text-align:left; white-space:pre-wrap; }
+  @media (max-width: 640px) { .row { grid-template-columns: 1fr 1fr; } .head { display:none; } .row .cell label { display:block; } }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>إعداد جسر المايكروتك</h1>
-  <p class="hint">املأ البيانات مرة واحدة واضغط حفظ. البرنامج هيبدأ يقرأ من الراوترات على طول.</p>
+  <h1>لوحة جسر المايكروتك</h1>
 
   <div class="card">
-    <label for="appUrl">عنوان البرنامج</label>
-    <input id="appUrl" class="ltr" value="https://fault-app-pi.vercel.app">
-    <label for="token">كود الربط (من صفحة «المايكروتك» في البرنامج)</label>
-    <input id="token" class="ltr" placeholder="الصق الكود هنا">
-    <label for="every">كل كام ثانية يقرأ من الراوترات</label>
-    <input id="every" class="ltr" value="60" inputmode="numeric">
+    <div class="status">
+      <span class="dot" id="dot"></span>
+      <span class="state" id="state">بنجهّز…</span>
+      <span class="pill" id="routers-pill">—</span>
+      <span class="pill" id="sync-pill">—</span>
+    </div>
+    <div class="actions">
+      <button type="button" id="restart">إعادة تشغيل</button>
+      <button type="button" id="refresh">تحديث الحالة</button>
+    </div>
   </div>
 
   <div class="card">
-    <div class="head">
+    <h2>الراوترات</h2>
+    <p class="hint">املأ اسم كل منطقة وعنوانها والباسورد، والصق كود الربط من صفحة «المايكروتك» في البرنامج، وبعدها دوس حفظ.</p>
+    <label for="appUrl">عنوان البرنامج</label>
+    <input id="appUrl" class="ltr" value="https://fault-app-pi.vercel.app">
+    <label for="token">كود الربط</label>
+    <input id="token" class="ltr" placeholder="الصق الكود هنا">
+    <label for="every">كل كام ثانية يقرأ من الراوترات</label>
+    <input id="every" class="ltr" value="60" inputmode="numeric">
+
+    <div class="head" style="margin-top:14px">
       <span>اسم المنطقة</span><span>العنوان (IP أو DDNS)</span><span>المستخدم</span><span>الباسورد</span><span></span>
     </div>
     <div id="rows"></div>
     <div class="actions">
       <button type="button" id="add">+ ضيف راوتر</button>
+      <button type="button" class="primary" id="save">حفظ وتشغيل</button>
+      <span id="msg"></span>
     </div>
   </div>
 
-  <div class="actions">
-    <button type="button" class="primary" id="save">حفظ وتشغيل</button>
-    <span id="msg"></span>
+  <div class="card">
+    <h2>آخر الرسائل</h2>
+    <pre class="log" id="log">…</pre>
   </div>
 </div>
 
@@ -71,10 +87,10 @@
     var div = document.createElement('div');
     div.className = 'row';
     div.innerHTML =
-      '<div class="cell"><label>المنطقة</label><input class="name" placeholder="مثال: المنصورة" value="' + (data.name || '') + '"></div>' +
-      '<div class="cell"><label>العنوان</label><input class="host ltr" placeholder="192.168.88.1" value="' + (data.host || '') + '"></div>' +
-      '<div class="cell"><label>المستخدم</label><input class="user ltr" value="' + (data.user || 'admin') + '"></div>' +
-      '<div class="cell"><label>الباسورد</label><input class="pass ltr" type="password" value="' + (data.pass || '') + '"></div>' +
+      '<div class="cell"><label>المنطقة</label><input class="name" placeholder="مثال: المنصورة" value="' + esc(data.name) + '"></div>' +
+      '<div class="cell"><label>العنوان</label><input class="host ltr" placeholder="192.168.88.1" value="' + esc(data.host) + '"></div>' +
+      '<div class="cell"><label>المستخدم</label><input class="user ltr" value="' + esc(data.user || 'admin') + '"></div>' +
+      '<div class="cell"><label>الباسورد</label><input class="pass ltr" type="password" value="' + esc(data.pass) + '"></div>' +
       '<div class="cell"><button type="button" class="del" title="امسح">✕</button></div>';
     div.querySelector('.del').addEventListener('click', function () {
       if (rows.children.length > 1) div.remove();
@@ -82,18 +98,59 @@
     rows.appendChild(div);
   }
 
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  }
+
+  function when(iso) {
+    if (!iso) return '';
+    try { return new Date(iso).toLocaleString('ar-EG', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }); }
+    catch (e) { return ''; }
+  }
+
+  function paint(s) {
+    var dot = document.getElementById('dot');
+    var state = document.getElementById('state');
+    dot.className = 'dot ' + (s.running ? 'on' : 'off');
+    state.textContent = s.running ? 'الجسر شغال' : 'الجسر واقف';
+    document.getElementById('routers-pill').textContent = (s.routers || 0) + ' راوتر';
+    var app = s.app || {};
+    var sync = document.getElementById('sync-pill');
+    if (!app.ok) {
+      sync.textContent = 'مش قادر أوصل للبرنامج';
+    } else if (!app.last) {
+      sync.textContent = 'لسه مفيش بيانات وصلت للبرنامج';
+    } else {
+      sync.textContent = 'آخر وصول للبرنامج: ' + when(app.last);
+    }
+    var log = document.getElementById('log');
+    log.textContent = (s.lines && s.lines.length) ? s.lines.join('\n') : 'لسه مفيش رسائل.';
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function loadStatus() {
+    fetch('/api/status').then(function (r) { return r.json(); }).then(paint).catch(function () {});
+  }
+
   document.getElementById('add').addEventListener('click', function () { addRow(); });
+  document.getElementById('refresh').addEventListener('click', loadStatus);
+  document.getElementById('restart').addEventListener('click', function () {
+    fetch('/api/restart', { method: 'POST' }).then(loadStatus);
+  });
 
   document.getElementById('save').addEventListener('click', function () {
     var msg = document.getElementById('msg');
     var list = [];
     Array.prototype.forEach.call(rows.children, function (row) {
-      var name = row.querySelector('.name').value.trim();
       var host = row.querySelector('.host').value.trim();
-      var user = row.querySelector('.user').value.trim() || 'admin';
-      var pass = row.querySelector('.pass').value;
       if (!host) return;
-      list.push({ name: name || host, host: host, port: 8728, user: user, pass: pass });
+      list.push({
+        name: row.querySelector('.name').value.trim() || host,
+        host: host,
+        port: 8728,
+        user: row.querySelector('.user').value.trim() || 'admin',
+        pass: row.querySelector('.pass').value,
+      });
     });
     var token = document.getElementById('token').value.trim();
     if (!token) { msg.innerHTML = '<span class="err">حط كود الربط الأول.</span>'; return; }
@@ -110,8 +167,8 @@
       }),
     }).then(function (r) { return r.json(); }).then(function (res) {
       if (res && res.ok) {
-        msg.innerHTML = '<span class="ok">اتحفظ. البرنامج شغال دلوقتي — سيب الشاشة السودة مفتوحة، وتقدر تقفل الصفحة دي.</span>';
-        document.getElementById('save').disabled = true;
+        msg.innerHTML = '<span class="ok">اتحفظ واشتغل. تابع الحالة فوق.</span>';
+        setTimeout(loadStatus, 800);
       } else {
         msg.innerHTML = '<span class="err">' + ((res && res.error) || 'حصلت مشكلة') + '</span>';
       }
@@ -124,9 +181,12 @@
     if (cfg && cfg.token) document.getElementById('token').value = cfg.token;
     if (cfg && cfg.appUrl) document.getElementById('appUrl').value = cfg.appUrl;
     if (cfg && cfg.everySeconds) document.getElementById('every').value = cfg.everySeconds;
-    if (cfg && cfg.routers && cfg.routers.length) cfg.routers.forEach(function (r) { addRow(r); });
+    if (cfg && cfg.routers && cfg.routers.length) cfg.routers.forEach(addRow);
     else { addRow(); addRow(); addRow(); }
   }).catch(function () { addRow(); addRow(); addRow(); });
+
+  loadStatus();
+  setInterval(loadStatus, 5000);
 </script>
 </body>
 </html>
