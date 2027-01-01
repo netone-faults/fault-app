@@ -37,7 +37,7 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>لوحة جسر المايكروتك</h1>
+  <h1>لوحة جسر المايكروتك <span id="ver" style="font-size:13px;color:#4c625d;font-weight:400"></span></h1>
 
   <div class="card">
     <div class="status">
@@ -113,6 +113,7 @@
     var state = document.getElementById('state');
     dot.className = 'dot ' + (s.running ? 'on' : 'off');
     state.textContent = s.running ? 'الجسر شغال' : 'الجسر واقف';
+    document.getElementById('ver').textContent = s.version ? ('نسخة ' + s.version) : '';
     document.getElementById('routers-pill').textContent = (s.routers || 0) + ' راوتر';
     var app = s.app || {};
     var sync = document.getElementById('sync-pill');

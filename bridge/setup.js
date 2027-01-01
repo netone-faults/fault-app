@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 
+const VERSION = '3';
 const PORT = 8099;
 const CONFIG_PATH = path.join(__dirname, 'config.json');
 const PAGE_PATH = path.join(__dirname, 'setup.html');
@@ -100,6 +101,7 @@ const server = http.createServer((req, res) => {
     const cfg = readConfig();
     checkApp(cfg && cfg.appUrl).then((app) => {
       sendJson(res, 200, {
+        version: VERSION,
         running: !!child,
         startedAt,
         routers: cfg && Array.isArray(cfg.routers) ? cfg.routers.length : 0,
@@ -172,7 +174,7 @@ server.on('error', (e) => {
 server.listen(PORT, '127.0.0.1', () => {
   const url = 'http://127.0.0.1:' + PORT + '/';
   console.log('');
-  console.log('لوحة الجسر فتحت: ' + url);
+  console.log('لوحة الجسر v' + VERSION + ' فتحت: ' + url);
   console.log('سيب الشاشة دي مفتوحة، واشتغل من الصفحة.');
   console.log('');
   openBrowser(url);

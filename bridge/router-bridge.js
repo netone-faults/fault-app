@@ -260,20 +260,6 @@ function logLine(line) {
   } catch (e) { /* مش مشكلة لو ماقدرش يكتب */ }
 }
 
-// نسخة واحدة بس: لو فيه نسخة شغالة، دي تقفل نفسها.
-function singleInstance() {
-  return new Promise((resolve) => {
-    const guard = net.createServer();
-    guard.once('error', (e) => {
-      if (e && e.code === 'EADDRINUSE') {
-        console.log('الجسر شغال بالفعل في نسخة تانية — مش هفتح نسخة جديدة.');
-        process.exit(0);
-      }
-      resolve();
-    });
-    guard.listen(8098, '127.0.0.1', () => { guard.unref(); resolve(); });
-  });
-}
 
 async function cycle(cfg) {
   let okCount = 0;
@@ -292,12 +278,10 @@ async function cycle(cfg) {
 }
 
 async function main() {
-  // لو شغّله المدير (setup.js) يبقى هو اللي بيضمن نسخة واحدة، فالحارس بيتخطى.
-  if (!process.env.BRIDGE_CHILD) await singleInstance();
   const cfg = loadConfig();
   if (!cfg.token) { console.error('ناقص في config.json: token'); process.exit(1); }
   if (!cfg.routerList.length) { console.error('ناقص في config.json: routers'); process.exit(1); }
-  logLine('جسر المايكروتك شغال — ' + cfg.routerList.length + ' راوتر، كل ' + cfg.everySeconds + ' ثانية.');
+  logLine('جسر المايكروتك v3 شغال — ' + cfg.routerList.length + ' راوتر، كل ' + cfg.everySeconds + ' ثانية.');
   cfg.routerList.forEach((r) => logLine('  · ' + r.name + ' → ' + r.host + ':' + r.port));
   let stopped = false;
   process.on('SIGINT', () => { stopped = true; console.log('وقف.'); process.exit(0); });
