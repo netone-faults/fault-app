@@ -1231,6 +1231,37 @@
     </div>`).join('')}</div>`;
   }
 
+  function routerSilentLabel(minutes) {
+    if (minutes == null) return 'لسه مابعتش';
+    if (minutes < 1) return 'بيقرا دلوقتي';
+    if (minutes < 60) return `ساكت من ${minutes} دقيقة`;
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return `ساكت من ${hours} ساعة${rest ? ` و${rest} دقيقة` : ''}`;
+  }
+
+  // حالة كل راوتر: شغال ولا ساكت، وآخر قراءة جت إمتى، وكام مشترك متصل.
+  function renderRouterStatus() {
+    const box = $('router-status');
+    if (!box) return;
+    const routers = (routerData && routerData.routers) || [];
+    if (!routers.length) {
+      box.innerHTML = '<p class="fa-empty">لسه مفيش راوتر ابعت بيانات.</p>';
+      return;
+    }
+    const limit = (routerData && routerData.silentMinutes) || 5;
+    box.innerHTML = `<div class="fa-list">${routers.map((r) => `
+      <div class="fa-item">
+        <span class="fa-item-main">
+          <span class="fa-item-title">${esc(r.name)}</span>
+          <span class="fa-item-meta">${r.silent ? esc(routerSilentLabel(r.sinceMinutes)) : (r.at ? 'آخر قراءة ' + esc(routerStamp(r.at)) : 'لسه مابعتش')}</span>
+          <span class="fa-item-meta">${esc(String(r.online))} متصل من ${esc(String(r.total))} مشترك</span>
+        </span>
+        <span class="fa-chip" style="${r.silent ? 'background:#fbe6e4;color:#8f2318' : 'background:#ddf3e3;color:#14612f'}">${r.silent ? 'ساكت' : 'شغال'}</span>
+      </div>`).join('')}</div>
+      <p class="fa-hint">الراوتر اللي يبقى ساكت أكتر من ${esc(String(limit))} دقايق بيتفتحله عطل عام لوحده${(routerData && routerData.autoEnabled === false) ? ' — والكشف التلقائي مقفول دلوقتي من الإعدادات' : ''}.</p>`;
+  }
+
   async function loadRouter() {
     const data = await api('/api/admin/router');
     routerData = data;
@@ -1254,6 +1285,7 @@
     }
     renderRouterFilters();
     renderRouterList();
+    renderRouterStatus();
   }
 
   const routerSearch = $('router-search');
@@ -1645,6 +1677,7 @@
     $('s-bc-lang').value = data.settings.broadcast_lang || 'ar';
     $('s-auto-fault').checked = data.settings.auto_fault_enabled !== false;
     $('s-auto-minutes').value = data.settings.auto_fault_minutes || 10;
+    $('s-router-silent').value = data.settings.router_silent_minutes || 5;
     $('s-close-notice').checked = data.settings.notify_whatsapp_on_close !== false;
     $('wa-state').textContent = data.whatsappConfigured
       ? 'الواتساب متظبط على السيرفر ✓' : 'الواتساب مش متظبط على السيرفر — ضيف المتغيرات في .env.';
@@ -1824,7 +1857,7 @@
     try {
       const data = await api('/api/admin/settings', {
         method: 'PATCH',
-        body: { business_name: $('s-biz').value.trim(), admin_phone: $('s-phone').value.trim(), auto_reply: $('s-reply').value.trim(), welcome_message: $('s-welcome').value.trim(), notify_whatsapp_on_close: $('s-close-notice').checked, broadcast_template: $('s-bc-template').value.trim(), broadcast_lang: $('s-bc-lang').value.trim() || 'ar', auto_fault_enabled: $('s-auto-fault').checked, auto_fault_minutes: Number($('s-auto-minutes').value) || 10 },
+        body: { business_name: $('s-biz').value.trim(), admin_phone: $('s-phone').value.trim(), auto_reply: $('s-reply').value.trim(), welcome_message: $('s-welcome').value.trim(), notify_whatsapp_on_close: $('s-close-notice').checked, broadcast_template: $('s-bc-template').value.trim(), broadcast_lang: $('s-bc-lang').value.trim() || 'ar', auto_fault_enabled: $('s-auto-fault').checked, auto_fault_minutes: Number($('s-auto-minutes').value) || 10, router_silent_minutes: Number($('s-router-silent').value) || 5 },
       });
       state.settings = { ...data.settings, __waConfigured: state.settings.__waConfigured };
       $('biz-name').textContent = data.settings.business_name || 'لوحة الإدارة';

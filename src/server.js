@@ -138,6 +138,9 @@ function createApp() {
       lastStaleCheck = Date.now();
       staleCheck().catch(() => {});
       visitReminderCheck().catch(() => {});
+      // لو كل الراوترات ساكتة (الجهاز اللي في المكتب مقفول) مفيش مزامنة بتيجي،
+      // فالفحص ده بيشتغل مع أي استخدام للتطبيق كشبكة أمان.
+      domain.routerSilentCheck().catch(() => {});
     }
     next();
   });

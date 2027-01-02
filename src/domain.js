@@ -38,6 +38,8 @@ const DEFAULT_SETTINGS = {
   // كشف تلقائي: بلاغ بيتفتح لوحده لما مشترك يبقى نازل أكتر من المدة دي.
   auto_fault_enabled: false,
   auto_fault_minutes: 10,
+  // الراوتر اللي يبطّل يبعت خالص (كهربا أو كابل) بعد المدة دي بيتفتحله عطل عام.
+  router_silent_minutes: 5,
 };
 
 // يحوّل أي شكل رقم مصري لصيغة E.164 بدون + (201012345678)
@@ -1075,13 +1077,124 @@ async function autoFaultCheck(routerName) {
   return result;
 }
 
+// ===== راوتر ساكت خالص =====
+// الراوتر اللي يبطّل يبعت خالص (كهربا أو كابل) مابيتحدثش، فمفيش بلاغ بيتفتح من المشتركين.
+// بنفتحله عطل عام واحد، وبنقفله لوحده بس لو مكانش حد لمسه.
+const ROUTER_SILENT_RECENT_HOURS = 24;
+
+// البلاغ ده حد لمسه؟ فني، رسالة، ولا حركة إدارة؟
+async function routerTicketUntouched(ticket) {
+  if (!ticket || ticket.status !== 'new' || ticket.technician_id) return false;
+  const msgs = await db.one(`select count(*)::int as n from ticket_messages where ticket_id = $1`, [ticket.id]);
+  if (msgs && msgs.n) return false;
+  const acts = await db.one(
+    `select count(*)::int as n from ticket_events
+      where ticket_id = $1 and actor_type in ('admin', 'tech', 'technician')`,
+    [ticket.id]
+  );
+  return !(acts && acts.n);
+}
+
+async function closeRouterTicket(id) {
+  const updated = await db.one(
+    `update tickets set status = 'fixed', closed_at = now(), updated_at = now()
+      where id = $1 and status <> 'fixed' returning *`,
+    [id]
+  );
+  if (!updated) return null;
+  await addEvent(id, {
+    type: 'status',
+    status: 'fixed',
+    body: 'اتقفل تلقائي: الراوتر رجع يبعت، والبلاغ مكانش مفتوح عند حد.',
+    actorType: 'system',
+    visible: false,
+  });
+  const settings = await getSettings();
+  await db.q(
+    `insert into notifications (kind, ticket_id, target_role, title, body, url, sound)
+     values ('ticket_closed', $1, 'admin', $2, $3, $4, $5)`,
+    [id, `اتقفل بلاغ رقم ${updated.number}`, `${updated.name} · إقفال تلقائي`, `/admin.html?t=${updated.number}`, settings.sounds.closed]
+  ).catch(() => {});
+  return updated;
+}
+
+async function routerSilentCheck() {
+  const settings = await getSettings();
+  if (settings.auto_fault_enabled === false) return { skipped: 'disabled' };
+  const minutes = Math.max(1, Math.min(240, Number(settings.router_silent_minutes) || 5));
+  const row = await db.one(`select value from settings where key = 'router_sync'`);
+  const map = (row && row.value && row.value.routers) || {};
+  const names = Object.keys(map);
+  if (!names.length) return { skipped: 'no_routers' };
+
+  const counts = await db.many(`select router, count(*)::int as total from router_subscribers group by router`);
+  const totals = new Map(counts.map((r) => [r.router, r.total]));
+  const now = Date.now();
+  const result = { thresholdMinutes: minutes, checked: names.length, opened: [], noted: [], closed: [] };
+
+  for (const name of names) {
+    const at = map[name] && map[name].at ? Date.parse(map[name].at) : 0;
+    const silentMs = at ? now - at : 0;
+    const silent = Boolean(at) && silentMs > minutes * 60 * 1000;
+    const open = await db.one(
+      `select * from tickets
+        where problem = 'mass' and source = 'auto' and status <> 'fixed'
+          and lower(trim(area)) = lower($1)
+        order by id desc limit 1`,
+      [name]
+    );
+
+    if (!silent) {
+      if (!open) continue;
+      const noted = await db.one(
+        `select id from ticket_events
+          where ticket_id = $1 and type = 'note' and body like 'الراوتر رجع%' limit 1`,
+        [open.id]
+      );
+      if (!noted) {
+        await addEvent(open.id, {
+          type: 'note',
+          body: `الراوتر رجع يبعت تاني (${formatTime(map[name].at)}) — البلاغ سايبه لحد ما تقرر تقفله.`,
+          actorType: 'system',
+          visible: false,
+        });
+        result.noted.push(open.number);
+      }
+      if (await routerTicketUntouched(open)) {
+        await closeRouterTicket(open.id);
+        result.closed.push(open.number);
+      }
+      continue;
+    }
+
+    if (open) continue; // بلاغ واحد لكل واقعة
+    if (silentMs > ROUTER_SILENT_RECENT_HOURS * 60 * 60 * 1000) continue; // راوتر قديم أو متشال
+    if (!(totals.get(name) > 0)) continue; // مفيش مشتركين مسجلين عليه
+
+    const mins = Math.max(1, Math.round(silentMs / 60000));
+    const ticket = await createTicket({
+      name: `عطل عام — ${name}`,
+      phone: '000000000000',
+      line: null,
+      problem: 'mass',
+      note: `الراوتر «${name}» ساكت من ${mins} دقيقة — مفيش أي قراءة واصلة منه. العطل العام ده اتفتح تلقائي.`,
+      source: 'auto',
+      actorType: 'system',
+      actorName: null,
+      area: name,
+    });
+    result.opened.push(ticket.number);
+  }
+  return result;
+}
+
 module.exports = {
   PROBLEM_LABEL, STATUS_LABEL, STATUS_ORDER, DEFAULT_SETTINGS, ALL_AREAS,
   normalizePhone, isValidEgyptPhone, formatTime,
   getSettings, saveSettings, getLogo, saveLogo, ensureCustomer,
   listAdmins, addAdmin, updateAdmin, removeAdmin,
   ACTIVITY_LABEL, logActivity, logOpened, listActivity, serializeActivity,
-  createTicket, findOpenMassOutage, linkToMassOutage, listAreaOptions, ticketZones, autoFaultCheck, addEvent, addAttachment, addNotification,
+  createTicket, findOpenMassOutage, linkToMassOutage, listAreaOptions, ticketZones, autoFaultCheck, routerSilentCheck, addEvent, addAttachment, addNotification,
   getTicketByNumber, getTicketById, ticketWithDetails, findOpenTicketByPhone, buildHistory,
   addMessage, listMessages, markMessagesRead, serializeMessage, listActivityAll, listActivityForTicket,
   serializeTicket, serializePublicTicket, changeStatus, assignTicket, listTickets,

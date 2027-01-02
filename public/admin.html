@@ -155,6 +155,7 @@
         </div>
         <p class="fa-hint" id="router-state">بنجهّز…</p>
         <div class="fa-stats" id="router-stats"></div>
+        <div id="router-status"></div>
       </div>
       <div class="fa-section">
         <div class="fa-section-head"><h2>كود الربط</h2></div>
@@ -327,6 +328,14 @@
               <span class="fa-hint">دقيقة على الأقل</span>
             </div>
             <p class="fa-hint">لو مشترك على راوتر نازل أكتر من المدة دي، بلاغ بيتفتح لوحده باسمه وبمنطقة الراوتر. لو رجع أونلاين بتتكتب ملاحظة على البلاغ — ومش بيتقفل لوحده. ولو نص مشتركين الراوتر نزلوا مع بعض، بيتفتح عطل عام واحد بدل بلاغات كتير. مفيش أي رسالة بتوصل للعميل من البلاغات دي.</p>
+          </div>
+          <div class="fa-field">
+            <label class="fa-label" for="s-router-silent">لو راوتر ساكت خالص (مفيش قراءة منه)</label>
+            <div class="fa-row">
+              <input class="fa-input is-ltr" id="s-router-silent" type="number" min="1" max="240" inputmode="numeric" placeholder="5">
+              <span class="fa-hint">دقيقة على الأقل</span>
+            </div>
+            <p class="fa-hint">بيشتغل مع نفس مفتاح التشغيل اللي فوق. لو راوتر بطّل يبعت خالص، بيتفتح عطل عام واحد باسمه. لو رجع يبعت، بتتكتب ملاحظة على البلاغ، وبيتقفل لوحده بس لو مكانش حد فتحه ولا اتبعت لفني.</p>
           </div>
           <div class="fa-field">
             <label class="fa-check"><input type="checkbox" id="s-close-notice"> ابعت رسالة واتساب للعميل لما البلاغ يتقفل</label>

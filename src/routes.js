@@ -516,7 +516,14 @@ router.post('/public/router/sync', wrap(async (req, res) => {
   } catch (err) {
     console.error('[auto] fault check failed', err.message);
   }
-  res.json({ ok: true, count: clean.length, online: onlineCount, auto });
+  // وراوتر ساكت خالص: كل مزامنة بتشوف باقي الراوترات كمان.
+  let silent = null;
+  try {
+    silent = await domain.routerSilentCheck();
+  } catch (err) {
+    console.error('[router] silence check failed', err.message);
+  }
+  res.json({ ok: true, count: clean.length, online: onlineCount, auto, silent });
 }));
 router.use('/admin', auth.requireRole('admin'));
 
@@ -1642,15 +1649,28 @@ router.get('/admin/router', wrap(async (req, res) => {
        from router_subscribers group by router order by router asc`
   );
   const syncMap = (syncValue && syncValue.routers) || {};
+  const settings = await domain.getSettings();
+  const silentMinutes = Math.max(1, Math.min(240, Number(settings.router_silent_minutes) || 5));
+  const nowMs = Date.now();
   res.json({
     token: token,
     sync: syncValue,
     total: counts ? counts.total : 0,
     online: counts ? counts.online : 0,
-    routers: perRouter.map((r) => ({
-      name: r.router, total: r.total, online: r.online,
-      at: syncMap[r.router] ? syncMap[r.router].at : null,
-    })),
+    silentMinutes,
+    autoEnabled: settings.auto_fault_enabled !== false,
+    routers: perRouter.map((r) => {
+      const at = syncMap[r.router] ? syncMap[r.router].at : null;
+      const ms = at ? nowMs - Date.parse(at) : null;
+      return {
+        name: r.router,
+        total: r.total,
+        online: r.online,
+        at,
+        sinceMinutes: ms == null ? null : Math.max(0, Math.round(ms / 60000)),
+        silent: ms != null && ms > silentMinutes * 60 * 1000,
+      };
+    }),
     subscribers: rows.map((r) => ({
       router: r.router,
       username: r.username, name: r.name || null, phone: r.phone || null, profile: r.profile || null,
@@ -1733,6 +1753,11 @@ router.patch('/admin/settings', wrap(async (req, res) => {
     const mins = Number(body.auto_fault_minutes);
     if (!Number.isFinite(mins)) return bad(res, 'bad_minutes');
     patch.auto_fault_minutes = Math.max(1, Math.min(240, Math.round(mins)));
+  }
+  if (body.router_silent_minutes != null) {
+    const mins = Number(body.router_silent_minutes);
+    if (!Number.isFinite(mins)) return bad(res, 'bad_minutes');
+    patch.router_silent_minutes = Math.max(1, Math.min(240, Math.round(mins)));
   }
   // الشعار بيتحفظ في صف مستقل (مش جوه إعدادات التطبيق) عشان ميتقراش مع كل طلب.
   let logoChanged = false;
